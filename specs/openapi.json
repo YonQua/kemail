@@ -3,7 +3,7 @@
   "info": {
     "title": "kemail API",
     "version": "1.1.0",
-    "description": "canonical-content-first 的临时邮箱 Worker：公开主链只保留发号与消费下一封邮件，后台能力通过内部管理员接口提供。"
+    "description": "临时邮箱 Worker，提供域名发现、发号与消费下一封邮件的接口。"
   },
   "servers": [
     {
@@ -63,7 +63,7 @@
         "path": "/api/mailboxes",
         "kicker": "Step 1",
         "title": "发放一个完整邮箱地址",
-        "description": "公开主链的发号入口。返回完整地址，后续查询时直接把这个地址原样传回即可。"
+        "description": "直接发号可随机生成地址。需要自选地址时，先查 GET /api/domains，再提交域名或前缀。取信时原样传入返回的完整地址。"
       },
       {
         "method": "post",
@@ -80,7 +80,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "API Key",
-        "description": "统一使用 `Authorization: Bearer <TOKEN>`。`READ_API_KEY` 与 `ADMIN_API_KEY` 都可调用公开主链；后台消息列表/详情由内部接口提供，星标、域名池与治理配置仍需管理员密钥。"
+        "description": "统一使用 Authorization: Bearer <TOKEN>。READ_API_KEY 用于只读，CONSUME_API_KEY 可通过 next 标记已读或删除，ADMIN_API_KEY 额外允许后台写入和原始 MIME。三者均可查域名和发号。"
       }
     },
     "schemas": {
@@ -595,6 +595,16 @@
           },
           "401": {
             "description": "未提供或提供了错误的 API Key"
+          },
+          "403": {
+            "description": "当前密钥无法访问后台只读接口",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }
@@ -651,6 +661,16 @@
           },
           "401": {
             "description": "未提供或提供了错误的 API Key"
+          },
+          "403": {
+            "description": "当前密钥无法访问后台只读接口",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }
@@ -715,6 +735,16 @@
           },
           "401": {
             "description": "未提供或提供了错误的 API Key"
+          },
+          "403": {
+            "description": "当前密钥无法访问后台只读接口",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }
@@ -1539,13 +1569,82 @@
         }
       }
     },
+    "/api/domains": {
+      "get": {
+        "tags": [
+          "external-core"
+        ],
+        "summary": "查询可发放的邮箱域名",
+        "description": "返回当前已启用且处于 active 状态的域名，按域名排序。没有可用域名时返回空数组。",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "可发放域名",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "domains": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "domains"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "domains": [
+                    "example.test"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未提供或提供了错误的 API Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "域名池尚未初始化",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "x-permission": "core"
+      }
+    },
     "/api/mailboxes": {
       "post": {
         "tags": [
           "external-core"
         ],
         "summary": "发放一个完整邮箱地址",
-        "description": "从当前可发放域名池中随机生成一个完整邮箱地址。",
+        "description": "从可发放域名池生成完整邮箱地址。可先查询 GET /api/domains，再指定域名或邮箱前缀。发号不保留地址，自选地址可能与已有地址重复。",
         "security": [
           {
             "BearerAuth": []
@@ -1588,6 +1687,16 @@
               }
             }
           },
+          "400": {
+            "description": "JSON 请求体或字段无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "401": {
             "description": "未提供或提供了错误的 API Key",
             "content": {
@@ -1599,7 +1708,17 @@
             }
           },
           "409": {
-            "description": "当前没有可发放的域名",
+            "description": "没有可发放的域名，或指定域名当前不可发放",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "域名池尚未初始化",
             "content": {
               "application/json": {
                 "schema": {
@@ -1608,7 +1727,42 @@
               }
             }
           }
-        }
+        },
+        "requestBody": {
+          "required": false,
+          "description": "两个字段都可省略，缺失部分由服务端随机生成。",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "local_part": {
+                    "type": "string",
+                    "description": "去除首尾空白后为 1–64 个 ASCII 字符。允许字母、数字、下划线、连字符和加号，点只能分隔非空段。返回时转为小写。"
+                  },
+                  "domain": {
+                    "type": "string",
+                    "description": "不带 @ 的可发放域名。忽略首尾空白与字母大小写。"
+                  }
+                }
+              },
+              "examples": {
+                "random": {
+                  "summary": "随机发号",
+                  "value": {}
+                },
+                "custom": {
+                  "summary": "自选域名和前缀",
+                  "value": {
+                    "local_part": "build-42",
+                    "domain": "example.test"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "x-permission": "core"
       }
     },
     "/api/messages/next": {
@@ -1617,7 +1771,7 @@
           "external-core"
         ],
         "summary": "消费下一封邮件",
-        "description": "按 address、sender_contains 或两者共同筛选下一封邮件，并可通过 effect 控制是否顺便标记已读或删除。address 与 sender_contains 至少提供一个。",
+        "description": "按 address、sender_contains 或两者共同筛选下一封邮件，并可通过 effect 控制是否顺便标记已读或删除。address 与 sender_contains 至少提供一个。READ_API_KEY 仅可使用 effect=none。标记已读和删除需要 CONSUME_API_KEY 或 ADMIN_API_KEY。include_source=true 仅管理员可用。",
         "security": [
           {
             "BearerAuth": []
@@ -1788,8 +1942,19 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "当前密钥不允许所选消费动作或读取原始 MIME",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
-        }
+        },
+        "x-permission": "core"
       }
     },
     "/api/admin/messages": {
@@ -1891,6 +2056,26 @@
           }
         ],
         "responses": {
+          "401": {
+            "description": "未提供或提供了错误的 API Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "当前密钥无法访问后台只读接口",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "200": {
             "description": "查询成功",
             "content": {
@@ -1978,6 +2163,26 @@
           }
         ],
         "responses": {
+          "401": {
+            "description": "未提供或提供了错误的 API Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "当前密钥无法访问后台只读接口",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "200": {
             "description": "读取成功",
             "content": {
@@ -2011,7 +2216,8 @@
               }
             }
           }
-        }
+        },
+        "description": "只读密钥返回空的 content.source，原始 MIME 仅管理员可读取。"
       },
       "delete": {
         "tags": [
@@ -2057,6 +2263,16 @@
               }
             }
           },
+          "403": {
+            "description": "需要管理员密钥",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "404": {
             "description": "消息不存在",
             "content": {
@@ -2067,7 +2283,8 @@
               }
             }
           }
-        }
+        },
+        "x-permission": "admin"
       }
     },
     "/api/admin/messages/delete": {
@@ -2139,8 +2356,19 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "需要管理员密钥",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
-        }
+        },
+        "x-permission": "admin"
       }
     },
     "/api/admin/messages/read": {
@@ -2202,8 +2430,19 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "需要管理员密钥",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
-        }
+        },
+        "x-permission": "admin"
       }
     },
     "/api/admin/messages/star": {
@@ -2277,7 +2516,8 @@
               }
             }
           }
-        }
+        },
+        "x-permission": "admin"
       }
     }
   }

@@ -8,11 +8,7 @@
     <link rel="stylesheet" href="__UI_FOUNDATION_CSS__" />
     <link rel="stylesheet" href="__MANAGE_CSS__" />
     <link rel="stylesheet" href="__API_DOCS_CSS__" />
-    <script src="__API_DOCS_JS__" defer></script>
-    <!-- Custom Script (Must be loaded before Alpine so alpine:init works) -->
-    <script src="__MANAGE_JS__" defer></script>
-    <script src="__CHART_JS__" defer></script>
-    <script defer src="__ALPINE_JS__"></script>
+    <script type="module" src="__MANAGE_JS__"></script>
 </head>
 
 <body x-data="mailApp" x-cloak @pagehide.window="flushMailReads" @visibilitychange.document="flushMailReadsOnHidden">
@@ -648,10 +644,12 @@
                     <!-- Batch Actions -->
                     <div class="batch-actions" :class="batchActionsClass">
                         <span class="batch-count">已选 <span x-text="selectedCount"></span></span>
-                        <template x-if="authorized">
+                        <template x-if="canUseAdminActions">
                             <button class="btn btn-secondary btn-compact" @click="markSelectedAsRead">标记已读</button>
                         </template>
-                        <button class="btn btn-danger btn-compact" @click="deleteSelected">删除</button>
+                        <template x-if="canUseAdminActions">
+                            <button class="btn btn-danger btn-compact" @click="deleteSelected">删除</button>
+                        </template>
                         <button class="btn btn-icon batch-actions-clear" @click="clearSelectedIds">取消选取</button>
                     </div>
                 </div>
@@ -697,7 +695,7 @@
                                     </template>
                                 </div>
                             </div>
-                            <template x-if="authorized">
+                            <template x-if="canUseAdminActions">
                                 <button type="button" class="email-delete-btn" :data-mail-id="mail.id"
                                     @click.stop="deleteMailByEvent" :aria-label="mail.delete_label">删除</button>
                             </template>
@@ -729,14 +727,16 @@
                     <template x-if="hasDetailActions">
                         <div class="hero-actions">
                             <span class="chip" :class="detailChipClass" x-text="detailChipLabel"></span>
-                            <button class="btn btn-danger btn-icon" @click="deleteActiveMail" title="删除当前邮件">
-                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                    stroke-width="2">
-                                    <path d="M3 6h18" />
-                                    <path
-                                        d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                                </svg>
-                            </button>
+                            <template x-if="canUseAdminActions">
+                                <button class="btn btn-danger btn-icon" @click="deleteActiveMail" title="删除当前邮件">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                        stroke-width="2">
+                                        <path d="M3 6h18" />
+                                        <path
+                                            d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                                    </svg>
+                                </button>
+                            </template>
                         </div>
                     </template>
                 </div>
@@ -857,12 +857,6 @@
                 </div>
             </section>
         </main>
-    </div>
-
-    <div class="runtime-version-badge">
-        <span>当前版本</span>
-        <strong>__APP_RELEASE_TAG__</strong>
-        <a href="/api/version" target="_blank" rel="noopener noreferrer">/api/version</a>
     </div>
 
 </body>

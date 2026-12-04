@@ -398,6 +398,7 @@
     const permission = operation['x-permission'] || 'read'
     if (permission === 'public') return '公开接口'
     if (permission === 'admin') return '管理员密钥'
+    if (permission === 'core') return '只读、消费或管理员密钥'
     return '只读或管理员密钥'
   }
 

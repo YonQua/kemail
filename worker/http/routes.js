@@ -1,0 +1,327 @@
+import { API_AUTH_LEVEL, API_RATE_LIMIT_CLASS } from './policy.js'
+import { APP_VERSION, APP_RELEASE_TAG } from '../../version.js'
+import { jsonResponse } from './response.js'
+import { handleAdminMessageBatchDeleteRequest, getAdminMessage, deleteAdminMessage, handleAdminMessageListRequest, handleAdminMessageReadRequest, handleAdminMessageStarRequest, handleMessagesNextRequest } from '../messages/http.js'
+import { handleAnalysisSendersRequest, handleAnalysisSummaryRequest, handleAnalysisTrendRequest } from '../analysis/http.js'
+import { handleAdminOpenApiRequest } from './docs.js'
+import { handleIssuableDomainsRequest, handleMailboxCreateRequest, handleManagedDomainBatchPolicyRequest, handleManagedDomainPolicyRequest, handleManagedDomainsRequest, handleManagedDomainSyncRequest } from '../domains/http.js'
+import { updateCleanupRuleRequest, deleteCleanupRuleRequest, handleCleanupRulePreviewRequest, handleCleanupRuleRunRequest, getCleanupRules, createCleanupRule, handleCleanupRulesRunRequest, handleGovernanceRetentionRunRequest, getGovernanceSettings, updateGovernanceSettingsRequest, handleGovernanceStatusRequest } from '../governance/http.js'
+
+function defineRoute(definition) {
+  return Object.freeze(definition)
+}
+
+const API_ROUTE_DEFINITIONS = Object.freeze([
+  defineRoute({
+    path: '/api/version',
+    operations: {
+      GET: {
+        auth: API_AUTH_LEVEL.NONE,
+        rateLimit: API_RATE_LIMIT_CLASS.NONE,
+        run: () => jsonResponse({ ok: true, version: APP_VERSION, release_tag: APP_RELEASE_TAG }),
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/messages/next',
+    operations: {
+      POST: {
+        auth: API_AUTH_LEVEL.CORE,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: handleMessagesNextRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/domains',
+    operations: {
+      GET: {
+        auth: API_AUTH_LEVEL.CORE,
+        rateLimit: API_RATE_LIMIT_CLASS.READ,
+        run: handleIssuableDomainsRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/mailboxes',
+    operations: {
+      POST: {
+        auth: API_AUTH_LEVEL.CORE,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: handleMailboxCreateRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/messages',
+    operations: {
+      GET: {
+        auth: API_AUTH_LEVEL.READ,
+        rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ,
+        run: handleAdminMessageListRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/messages/read',
+    operations: {
+      PUT: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: handleAdminMessageReadRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/messages/star',
+    operations: {
+      PUT: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: handleAdminMessageStarRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/messages/delete',
+    operations: {
+      POST: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: handleAdminMessageBatchDeleteRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/analysis/summary',
+    operations: {
+      GET: {
+        auth: API_AUTH_LEVEL.READ,
+        rateLimit: API_RATE_LIMIT_CLASS.ANALYSIS,
+        run: handleAnalysisSummaryRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/analysis/trend',
+    operations: {
+      GET: {
+        auth: API_AUTH_LEVEL.READ,
+        rateLimit: API_RATE_LIMIT_CLASS.ANALYSIS,
+        run: handleAnalysisTrendRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/analysis/senders',
+    operations: {
+      GET: {
+        auth: API_AUTH_LEVEL.READ,
+        rateLimit: API_RATE_LIMIT_CLASS.ANALYSIS,
+        run: handleAnalysisSendersRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/domains',
+    operations: {
+      GET: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ,
+        run: handleManagedDomainsRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/openapi',
+    operations: {
+      GET: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ,
+        run: handleAdminOpenApiRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/domains/sync',
+    operations: {
+      POST: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: handleManagedDomainSyncRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/domains/batch',
+    operations: {
+      POST: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: handleManagedDomainBatchPolicyRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/governance/settings',
+    operations: {
+      GET: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ,
+        run: getGovernanceSettings,
+      },
+      PUT: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: updateGovernanceSettingsRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/governance/status',
+    operations: {
+      GET: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ,
+        run: handleGovernanceStatusRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/governance/retention/run',
+    operations: {
+      POST: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: handleGovernanceRetentionRunRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/cleanup-rules',
+    operations: {
+      GET: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ,
+        run: getCleanupRules,
+      },
+      POST: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: createCleanupRule,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/cleanup-rules/preview',
+    operations: {
+      POST: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: handleCleanupRulePreviewRequest,
+      },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/cleanup-rules/run',
+    operations: {
+      POST: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: handleCleanupRulesRunRequest,
+      },
+    },
+  }),
+  defineRoute({
+    pattern: /^\/api\/admin\/messages\/(\d+)$/,
+    params: (match) => ({
+      id: parseInt(match[1], 10),
+    }),
+    operations: {
+      GET: {
+        auth: API_AUTH_LEVEL.READ,
+        rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ,
+        run: getAdminMessage,
+      },
+      DELETE: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: deleteAdminMessage,
+      },
+    },
+  }),
+  defineRoute({
+    pattern: /^\/api\/admin\/domains\/([^/]+)$/,
+    params: (match) => ({
+      zoneId: match[1],
+    }),
+    operations: {
+      PUT: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: handleManagedDomainPolicyRequest,
+      },
+    },
+  }),
+  defineRoute({
+    pattern: /^\/api\/admin\/cleanup-rules\/(\d+)\/run$/,
+    params: (match) => ({
+      id: parseInt(match[1], 10),
+    }),
+    operations: {
+      POST: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: handleCleanupRuleRunRequest,
+      },
+    },
+  }),
+  defineRoute({
+    pattern: /^\/api\/admin\/cleanup-rules\/(\d+)$/,
+    params: (match) => ({
+      id: parseInt(match[1], 10),
+    }),
+    operations: {
+      PUT: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: updateCleanupRuleRequest,
+      },
+      DELETE: {
+        auth: API_AUTH_LEVEL.ADMIN,
+        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
+        run: deleteCleanupRuleRequest,
+      },
+    },
+  }),
+])
+
+function matchRouteDefinition(path, route) {
+  if (typeof route.path === 'string') {
+    return route.path === path ? { route, params: {} } : null
+  }
+
+  const match = route.pattern instanceof RegExp ? path.match(route.pattern) : null
+  if (!match) return null
+  return {
+    route,
+    params: typeof route.params === 'function' ? route.params(match) : {},
+  }
+}
+
+export function resolveApiRoute(path, method) {
+  for (const route of API_ROUTE_DEFINITIONS) {
+    const matched = matchRouteDefinition(path, route)
+    if (!matched) continue
+
+    const { operations } = matched.route
+    const operation = Object.hasOwn(operations, method) ? operations[method] : null
+    return {
+      operation,
+      params: matched.params,
+      allowedMethods: operation ? undefined : Object.keys(operations),
+    }
+  }
+
+  return null
+}

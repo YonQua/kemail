@@ -25,9 +25,9 @@
 ## 项目结构
 
 - `worker.js`：Cloudflare Worker 入口
-- `worker/`：后端运行时模块
-- `worker/text-core.js` / `worker/text-links.js` / `worker/text-link-*.js` / `worker/text-logging.js`：文本规范化、链接提取、URL 解包、日志脱敏等内部文本子模块
-- `manage-src/`：管理页和文档页源码
+- `worker/`：HTTP、收信、邮件查询、域名、治理与统计功能模块
+- `worker/shared/` 与 `worker/mail/`：文本规范化、链接提取、URL 解包和日志脱敏
+- `manage-src/app/`：管理台原生 ES 模块，按功能组织。模板和独立文档页仍位于 `manage-src/`
 - `scripts/build-manage-assets.mjs`：构建本地 `public/` 静态产物
 - [`specs/openapi.json`](./specs/openapi.json)：完整接口契约源
 - [`wrangler.demo.toml`](./wrangler.demo.toml)：Wrangler 配置模板
@@ -236,14 +236,16 @@ CREATE TABLE IF NOT EXISTS mail_cleanup_rules (
 
 ```bash
 npx wrangler secret put READ_API_KEY
+npx wrangler secret put CONSUME_API_KEY  # 仅需要自动化消费时配置
 npx wrangler secret put ADMIN_API_KEY
 npx wrangler secret put CLOUDFLARE_API_TOKEN
 ```
 
 变量说明：
 
-- `READ_API_KEY`：公开主链与内部只读消息接口
-- `ADMIN_API_KEY`：额外拥有星标、域名池管理与邮件治理能力
+- `READ_API_KEY`：查域名、发号、只读取信和后台只读
+- `CONSUME_API_KEY`：可选，自动化发号和消费邮件
+- `ADMIN_API_KEY`：管理、消费与原始 MIME
 - `CLOUDFLARE_API_TOKEN`：域名池同步使用的 Cloudflare Token
 
 如果暂时不用域名池同步，可以不配置 `CLOUDFLARE_API_TOKEN`。
@@ -264,7 +266,7 @@ npm install -g wrangler@latest
 - `npm run dev:scheduled`：本地开发，并通过 `wrangler dev --test-scheduled` 测试 scheduled handler
 - `npm run build:manage`：先检查 Alpine CSP 模板绑定，再生成本地 `public/` 静态产物
 - 管理端 OpenAPI JSON 生成到 `.generated/`，由 Worker 打包并在管理员鉴权后返回；`public/` 只存放公开资源。直接使用 Wrangler 前也须先执行资源构建。
-- HTML CSP 统一定义于 `worker/constants.js`，构建出的 `_headers` 与 Worker 响应共用该策略。
+- HTML CSP 统一定义于 `worker/shared/constants.js`，构建出的 `_headers` 与 Worker 响应共用该策略。
 - 邮件正文支持 HTTPS 外链图片和 `data:` 图片；外链由浏览器直接加载，不经 Worker 代理。`cid:` 内嵌附件图片尚未提供内容映射，仅放行协议不能使其显示。
 - `npm run verify:predeploy`：构建 + `wrangler deploy --dry-run`
 - `npm run deploy`：构建 + 正式部署
@@ -275,7 +277,7 @@ npm install -g wrangler@latest
 
 1. 在本地创建并填写 `wrangler.toml`
 2. 执行 D1 建表 SQL
-3. 配置 `READ_API_KEY`、`ADMIN_API_KEY`、`CLOUDFLARE_API_TOKEN`
+3. 配置 `READ_API_KEY`、`ADMIN_API_KEY`、`CLOUDFLARE_API_TOKEN`，按需配置 `CONSUME_API_KEY`
 4. 在 `wrangler.toml` 中配置 `[triggers] crons = [...]`
 5. 运行 `npm run verify:predeploy`
 6. 运行 `npm run deploy`
@@ -297,7 +299,7 @@ npm install -g wrangler@latest
 
 说明：
 
-- 公开 `/api-docs` / `/openapi.json` 只保留推荐给第三方自动化和 AI 的两步主链：`POST /api/mailboxes` 与 `POST /api/messages/next`
+- 公开 `/api-docs` / `/openapi.json` 提供 `POST /api/mailboxes` 发号、`POST /api/messages/next` 取信，以及 `GET /api/domains` 域名查询
 - 管理页现在内置“文档中心”视图；只读密钥可查看公开接口，管理员密钥可在公开/内部接口之间切换；这是当前后台查看文档的主入口
 - 管理员登录后还可进入 `管理 -> 邮件治理`，配置旧邮件保留策略、广告邮件清理规则和手工执行治理任务
 - 管理控制台与内部脚本改走 `/api/admin/messages*`、分析、域名池与治理接口；公开契约不再暴露旧的 latest/detail/source 链路
@@ -306,14 +308,17 @@ npm install -g wrangler@latest
 
 ## 权限说明
 
-- `READ_API_KEY` 可调用公开主链，并可访问内部消息列表/详情/删除/已读接口
-- `ADMIN_API_KEY` 额外拥有星标、域名池管理与邮件治理能力
+- `READ_API_KEY` 可以查询域名、发号、以 `effect=none` 取信，以及在管理页查看列表、详情和分析。详情不含原始 MIME。
+- `CONSUME_API_KEY` 可以查询域名、发号并通过 `next` 执行 `none`、`mark_read` 或 `delete`。仅用于公开自动化 API。
+- `ADMIN_API_KEY` 可以使用所有操作，包括管理台写入、治理和访问原始 MIME。
+- 三种密钥必须不同。升级前，将用旧 READ 密钥调用 `next` 标已读或删除的脚本切换到 CONSUME。后台写操作和原始 MIME 切换到管理员流程。
 - 管理页支持只读密钥登录；默认会在当前标签页内保持登录状态，勾选“记住密钥”后可在当前浏览器本地自动恢复；只读会话不会展示域名池和治理入口
 
 ## 运行时行为
 
-- `POST /api/mailboxes` 是公开发号入口
-- `POST /api/messages/next` 是公开消费入口；请求体使用 `address`、`sender_contains` 或两者共同筛选下一封邮件，使用 `effect = none | mark_read | delete` 控制消费动作，并可通过 `include_source` 决定是否返回原始 MIME
+- `GET /api/domains` 返回当前可发放的域名，无可用域名时返回空数组
+- `POST /api/mailboxes` 可无请求体随机发号，也可提交 JSON 指定 `local_part` 或 `domain`。地址不保留，自选地址可能重复并匹配已有邮件
+- `POST /api/messages/next` 是公开消费入口；请求体使用 `address`、`sender_contains` 或两者共同筛选下一封邮件，使用 `effect = none | mark_read | delete` 控制消费动作，管理员可通过 `include_source=true` 返回原始 MIME
 - 公开主链返回统一的 canonical message envelope：`preview + content{text,html,source} + artifacts{codes,links}`
 - 管理控制台与内部脚本统一走 `/api/admin/messages*`，不再依赖 `/api/latest`、`/api/emails/{id}`、`?rich=1` 或 `/source` 这类隐藏升级链路
 - 管理收件箱列表 `GET /api/admin/messages` 现使用 cursor 分页，响应分页元信息统一放在 `page_info`，不再保留旧的 `result_info` 兼容字段

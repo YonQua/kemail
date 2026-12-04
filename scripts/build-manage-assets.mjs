@@ -1,8 +1,8 @@
+import '../manage-src/app/main.js'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { APP_RELEASE_TAG } from '../version.js'
-import { HTML_CSP } from '../worker/constants.js'
+import { HTML_CSP } from '../worker/shared/constants.js'
 import { checkAlpineTemplate } from './check-alpine-template.mjs'
 
 const rootDir = process.cwd()
@@ -59,15 +59,15 @@ function replacePlaceholder(template, placeholder, value) {
   return template.replaceAll(placeholder, value)
 }
 
-function cleanupManageAssets(activeFilenames) {
-  ensureDir(publicAssetsDir)
-
-  for (const filename of fs.readdirSync(publicAssetsDir)) {
-    if (isManagedLegacyAlias(filename)) {
-      fs.rmSync(path.join(publicAssetsDir, filename), { force: true })
-      continue
-    }
-    if (isManagedAsset(filename) && !activeFilenames.has(filename)) {
+function cleanupManageAssets(activeFilenames, activeModuleDirectory) {
+  for (const entry of fs.readdirSync(publicAssetsDir, { withFileTypes: true })) {
+    const filename = entry.name
+    if (entry.isDirectory()) {
+      if (/^manage\.[a-f0-9]{10}$/.test(filename) && filename !== activeModuleDirectory) {
+        fs.rmSync(path.join(publicAssetsDir, filename), { recursive: true, force: true })
+      }
+    } else if (isManagedLegacyAlias(filename) ||
+        (isManagedAsset(filename) && !activeFilenames.has(filename))) {
       fs.rmSync(path.join(publicAssetsDir, filename), { force: true })
     }
   }
@@ -82,6 +82,30 @@ function buildHashedAsset(sourcePath, baseName, ext) {
   const hash = hashContent(source)
   const filename = `${baseName}.${hash}.${ext}`
   return { source, filename, publicPath: `/assets/${filename}`, baseName, ext }
+}
+
+function buildManageModules(docsAsset, chartAsset, alpineAsset) {
+  const root = path.join(sourceDir, 'app')
+  const files = fs.readdirSync(root, { recursive: true })
+    .filter((name) => name.endsWith('.js'))
+    .sort()
+    .map((filename) => ({ filename, source: readFile(path.join(root, filename)) }))
+  files.push({
+    filename: 'entry.js',
+    source: [
+      `import ${JSON.stringify(docsAsset.publicPath)}`,
+      `import ${JSON.stringify(chartAsset.publicPath)}`,
+      "import { startManage } from './main.js'",
+      `await startManage(${JSON.stringify(alpineAsset.publicPath)})`,
+      '',
+    ].join('\n'),
+  })
+  const directory = `manage.${hashContent(JSON.stringify(files))}`
+  return files.map(({ filename, source }) => ({
+    source,
+    filename: `${directory}/${filename}`,
+    publicPath: `/assets/${directory}/${filename}`,
+  }))
 }
 
 function escapeHtml(value) {
@@ -371,11 +395,11 @@ function buildManageAssets() {
       excludePaths: ['/api/version'],
       infoTitle: 'kemail API Docs',
       infoDescription:
-        'kemail 的公开主链接口契约。公开发布的 `/openapi.json` 与 `/api-docs` 只保留第三方自动化最常用的生成与消费链路。',
+        'kemail 的公开主链接口契约。公开发布的 `/openapi.json` 与 `/api-docs` 提供域名查询、地址生成与邮件消费。',
       contractInfo:
-        '公开 `/openapi.json` 仅包含最推荐的两步主链：发号与消费下一封邮件；内部消息管理、回溯与后台能力只在管理员文档中提供。',
+        '公开 `/openapi.json` 提供随机发号和消费下一封邮件的两步主链。自选地址前可查询可发放域名。',
       securityDescription:
-        '统一使用 `Authorization: Bearer <TOKEN>`。公开契约只覆盖 `/api/mailboxes` 与 `/api/messages/next`，`READ_API_KEY` 与 `ADMIN_API_KEY` 都可调用。',
+        '统一使用 `Authorization: Bearer <TOKEN>`。`READ_API_KEY` 用于只读，`CONSUME_API_KEY` 可标记已读或删除，`ADMIN_API_KEY` 还可读取原始 MIME。三者均可查域名和发号。',
     }),
     {
       pruneUnusedComponents: true,
@@ -419,7 +443,6 @@ function buildManageAssets() {
     'api-docs',
     'js'
   )
-  const jsAsset = buildHashedAsset(path.join(sourceAssetsDir, 'manage.js'), 'manage', 'js')
   const chartAsset = buildHashedAsset(
     path.join(sourceVendorDir, 'chart.umd.min.js'),
     'vendor-chart',
@@ -430,30 +453,31 @@ function buildManageAssets() {
     'vendor-alpine',
     'js'
   )
+  const modules = buildManageModules(apiDocsJsAsset, chartAsset, alpineAsset)
+  const jsAsset = modules.find((asset) => asset.filename.endsWith('/entry.js'))
   const assets = [
     foundationCssAsset,
     cssAsset,
     apiDocsCssAsset,
     apiDocsJsAsset,
-    jsAsset,
+    ...modules,
     chartAsset,
     alpineAsset,
   ]
 
-  cleanupManageAssets(new Set(assets.map((asset) => asset.filename)))
+  const moduleDirectory = jsAsset.filename.split('/')[0]
+  cleanupManageAssets(new Set(assets.map((asset) => asset.filename)), moduleDirectory)
   assets.forEach((asset) => {
-    writeFile(path.join(publicAssetsDir, asset.filename), asset.source)
+    const filename = path.join(publicAssetsDir, asset.filename)
+    ensureDir(path.dirname(filename))
+    writeFile(filename, asset.source)
   })
 
   const html = [
     ['__UI_FOUNDATION_CSS__', foundationCssAsset.publicPath],
     ['__MANAGE_CSS__', cssAsset.publicPath],
     ['__API_DOCS_CSS__', apiDocsCssAsset.publicPath],
-    ['__API_DOCS_JS__', apiDocsJsAsset.publicPath],
     ['__MANAGE_JS__', jsAsset.publicPath],
-    ['__CHART_JS__', chartAsset.publicPath],
-    ['__ALPINE_JS__', alpineAsset.publicPath],
-    ['__APP_RELEASE_TAG__', APP_RELEASE_TAG],
   ].reduce(
     (template, [placeholder, assetPath]) => replacePlaceholder(template, placeholder, assetPath),
     htmlTemplate

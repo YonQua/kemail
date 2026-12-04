@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { updateMessageReadState, updateMessageStarState } from '../worker/email-store.js'
-import { executeCleanupRule } from '../worker/mail-governance-executor.js'
+import { updateMessageReadState, updateMessageStarState } from '../worker/messages/store.js'
+import { executeCleanupRule } from '../worker/governance/executor.js'
 
 function sqliteEnv(db, beforeRun = () => {}) {
   return { DB: { prepare(sql) {
