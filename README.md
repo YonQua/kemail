@@ -8,7 +8,7 @@
 
 - 入站邮件接收与结构化存储
 - 公开主链：发号 + 消费下一封邮件
-- 内部消息列表、详情、原始 MIME 与星标/已读管理
+- 内部消息列表、详情、原始 MIME 与收件地址标签及已读管理
 - 管理后台与数据看板
 - 邮件治理设置与广告邮件清理规则
 - 域名池同步、启停和发号
@@ -94,8 +94,7 @@ CREATE TABLE emails (
   source_truncated INTEGER NOT NULL DEFAULT 0,
   parse_status TEXT NOT NULL DEFAULT 'parsed',
   received_at TEXT NOT NULL,
-  is_read INTEGER NOT NULL DEFAULT 0,
-  is_starred INTEGER NOT NULL DEFAULT 0
+  is_read INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX idx_recipient ON emails (recipient);
@@ -107,7 +106,24 @@ CREATE INDEX IF NOT EXISTS idx_original_recipient_received_at
 ON emails (original_recipient, received_at DESC, id DESC) WHERE original_recipient IS NOT NULL;
 CREATE INDEX idx_received_at ON emails (received_at);
 CREATE INDEX idx_is_read ON emails (is_read);
-CREATE INDEX idx_is_starred ON emails (is_starred);
+ALTER TABLE emails ADD COLUMN recipient_key TEXT GENERATED ALWAYS AS (
+  lower(coalesce(nullif(trim(original_recipient), ''), trim(recipient)))
+) VIRTUAL;
+ALTER TABLE emails ADD COLUMN recipient_domain TEXT GENERATED ALWAYS AS (
+  CASE WHEN instr(recipient_key, '@') > 1 THEN nullif(substr(recipient_key, instr(recipient_key, '@') + 1), '') END
+) VIRTUAL;
+CREATE INDEX idx_email_recipient_key ON emails(recipient_key, received_at DESC, id DESC);
+CREATE INDEX idx_email_recipient_domain ON emails(recipient_domain, received_at DESC, id DESC);
+CREATE TABLE tags (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE
+);
+CREATE TABLE recipient_tags (
+  recipient_key TEXT NOT NULL,
+  tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  PRIMARY KEY (recipient_key, tag_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_recipient_tags_tag ON recipient_tags(tag_id, recipient_key);
 
 CREATE TABLE managed_domains (
   zone_id TEXT PRIMARY KEY,
@@ -223,8 +239,9 @@ CREATE TABLE IF NOT EXISTS mail_cleanup_rules (
 );
 ```
 
-#### Duck 原始地址筛选
+#### 按收发件地址筛选
 
+`from` 按阅读器显示的发件地址做字面包含匹配，`to` 精确匹配阅读器显示的收件地址。
 API 用 `original_sender`、`original_recipient` 精确筛选邮件头中的原始地址。
 `address` 仍匹配实际投递地址，`sender_contains` 仍在记录的发件地址中查找。
 
@@ -314,15 +331,24 @@ npm install -g wrangler@latest
 
 - `GET /api/domains` 返回当前可发放的域名，无可用域名时返回空数组
 - `POST /api/mailboxes` 可无请求体随机发号，也可提交 JSON 指定 `local_part` 或 `domain`。地址不保留，自选地址可能重复并匹配已有邮件
-- `POST /api/messages/next` 是公开消费入口；请求体使用 `address`、`sender_contains` 或两者共同筛选下一封邮件，使用 `effect = none | mark_read | delete` 控制消费动作，管理员可通过 `include_source=true` 返回原始 MIME
+- `POST /api/messages/next` 是公开消费入口；请求体可使用 `from`、`to`、`address`、`sender_contains`、`original_sender`、`original_recipient` 筛选下一封邮件，至少提供一个条件，多个条件取交集，使用 `effect = none | mark_read | delete` 控制消费动作，管理员可通过 `include_source=true` 返回原始 MIME
 - 公开主链返回统一的 canonical message envelope：`preview + content{text,html,source} + artifacts{codes,links}`
 - 管理控制台与内部脚本统一走 `/api/admin/messages*`，不再依赖 `/api/latest`、`/api/emails/{id}`、`?rich=1` 或 `/source` 这类隐藏升级链路
 - 管理收件箱列表 `GET /api/admin/messages` 现使用 cursor 分页，响应分页元信息统一放在 `page_info`，不再保留旧的 `result_info` 兼容字段
-- 管理收件箱的地址、关键词、仅未读、仅星标与排序现统一走 `/api/admin/messages` 服务端查询参数：`address / q / unread / starred / sort / cursor`
+- 管理收件箱的地址、关键词、仅未读、标签、收件域名与排序现统一走 `/api/admin/messages` 服务端查询参数：`to / from / q / unread / tag_id / recipient_domain / sort / cursor`
 - `GET /api/version` 仅用于手工确认线上实例当前跑的是哪一版，不属于公开主链契约
 - Workers KV 只承担未鉴权 API 的防刷限流
 - 已鉴权请求按 admin-read / read / write / analysis 四类走 Worker 进程内限流，不再持续写入 Workers KV
 - 地址命中查询和“下一封”选择依赖 `(recipient, received_at DESC, id DESC)` 索引，避免同时间戳邮件选择不稳定
 - `scheduled()` 现在可同时承载两类治理动作：
   - 活表保留清理：按治理设置中的 `retention_enabled / retention_days` 执行，治理表缺失时回退到代码默认值
-  - 广告邮件规则清理：按启用的 `mail_cleanup_rules` 批量删除命中邮件，默认跳过星标邮件
+  - 广告邮件规则清理：按启用的 `mail_cleanup_rules` 批量删除命中邮件
+
+### 现有生产库升级收件地址标签
+
+同一收件地址共享标签，转发邮件使用阅读器显示的解析后地址。标签从空白开始。新 Worker 接管流量后，定时规则即可删除符合条件的原星标邮件，即使旧列仍存在。
+
+1. 通过 D1 控制台逐条运行 `scripts/sql/recipient-tags-precheck.sql` 的只读语句，核对库结构、星标数和各启用规则新增可命中的邮件数。记录 Worker 版本和 D1 Time Travel 书签。
+2. 执行 `npx wrangler d1 execute DB --remote --file scripts/sql/recipient-tags-add.sql`，确认新列、索引和空标签表。该脚本只用于旧库。
+3. 在同一发布窗口部署新 Worker，核对正常收信、取信、管理列表和标签。确认旧版本已退出流量后，执行 `npx wrangler d1 execute DB --remote --file scripts/sql/recipient-tags-drop-star.sql` 删除旧列。两份脚本分别执行。
+4. 检查旧列与索引已移除。若删列后考虑按书签恢复，先确认是否会覆盖切换后写入的数据。

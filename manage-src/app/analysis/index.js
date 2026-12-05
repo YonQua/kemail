@@ -9,7 +9,6 @@ export function createDefaultStatsState() {
     todayReceived: 0,
     last7DaysReceived: 0,
     unread: 0,
-    starred: 0,
     end: '',
     historyStartDay: '',
     retentionDays: 0,
@@ -52,9 +51,9 @@ export function createAnalysisState() {
       const retentionLabel = retentionDays > 0 ? `最近 ${retentionDays} 天活表` : '当前活表'
       const timezone = this.stats.dayBucketTimezone || 'UTC'
       if (!this.stats.historyStartDay) {
-        return `历史统计按 ${timezone} 日聚合，当前暂未形成历史数据；当前保留/未读/星标基于${retentionLabel}。`
+        return `历史统计按 ${timezone} 日聚合，当前暂未形成历史数据；当前保留/未读基于${retentionLabel}。`
       }
-      return `历史统计按 ${timezone} 日聚合，自 ${this.stats.historyStartDay} 起累计；当前保留/未读/星标基于${retentionLabel}。`
+      return `历史统计按 ${timezone} 日聚合，自 ${this.stats.historyStartDay} 起累计；当前保留/未读基于${retentionLabel}。`
     },
 
     markStatsDirty() {
@@ -87,7 +86,6 @@ export function createAnalysisState() {
           todayReceived: s.todayReceived || 0,
           last7DaysReceived: s.last7DaysReceived || 0,
           unread: s.unread || 0,
-          starred: s.starred || 0,
           end: String(s.end || ''),
           historyStartDay: String(s.historyStartDay || ''),
           retentionDays: Number(s.retentionDays || 0),

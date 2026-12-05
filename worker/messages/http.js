@@ -9,11 +9,12 @@ import {
   deleteMessagesByIds,
   isMessagesTableMissing,
   readMessagePage,
+  readLatestMessageId,
+  hasNewMatchingMessage,
   selectMessageRecipientById,
   selectMessageRecipientsByIds,
   selectMessageRowById,
   updateMessageReadState,
-  updateMessageStarState,
 } from './store.js'
 import { jsonResponse } from '../http/response.js'
 import {
@@ -87,11 +88,17 @@ async function parseMessagesNextPayload(request, path) {
   const senderContains = normalizeText(payload?.sender_contains)
   const originals = parseOriginalFilters((field) => payload[field])
   if (originals.errorResponse) return originals
-  const filters = { address, sender: senderContains, ...originals.filters }
+  const from = normalizeText(payload?.from)
+  const to = normalizeText(payload?.to)
+  if ((payload?.from != null && typeof payload.from !== 'string') ||
+      (payload?.to != null && !normalizeOriginalAddress(payload.to))) {
+    return { errorResponse: jsonResponse({ ok: false, error: 'Invalid from or to' }, 400) }
+  }
+  const filters = { address, sender: senderContains, from, to, ...originals.filters }
   if (!hasMessageAddressFilter(filters)) {
     return {
       errorResponse: jsonResponse(
-        { ok: false, error: 'Missing selector: address, sender_contains, original_sender or original_recipient required' },
+        { ok: false, error: 'Missing selector: provide from, to, address, sender_contains, original_sender or original_recipient' },
         400
       ),
     }
@@ -171,28 +178,51 @@ export async function handleAdminMessageListRequest({ env, url, role }) {
   if (originals.errorResponse) return originals.errorResponse
   const address = normalizeAddress(url.searchParams.get('address'))
   const sender = normalizeText(url.searchParams.get('sender'))
+  const from = normalizeText(url.searchParams.get('from'))
+  const to = normalizeText(url.searchParams.get('to'))
   const subject = normalizeText(url.searchParams.get('subject'))
   const query = normalizeText(url.searchParams.get('q'))
   const unread = parseBooleanFlag(url.searchParams.get('unread'), false)
   if (unread == null) {
     return jsonResponse({ ok: false, error: 'Invalid unread' }, 400)
   }
-  const starred = parseBooleanFlag(url.searchParams.get('starred'), false)
-  if (starred == null) {
-    return jsonResponse({ ok: false, error: 'Invalid starred' }, 400)
+  const rawTagId = url.searchParams.get('tag_id')
+  const tagId = rawTagId === null ? null : Number(rawTagId)
+  if (rawTagId !== null && (!/^\d+$/.test(rawTagId) || !Number.isSafeInteger(tagId) || tagId < 1)) {
+    return jsonResponse({ ok: false, error: 'Invalid tag_id' }, 400)
+  }
+  const recipientDomain = normalizeText(url.searchParams.get('recipient_domain')).toLowerCase()
+  if (recipientDomain && (recipientDomain.length > 253 || /[\s@]/.test(recipientDomain))) {
+    return jsonResponse({ ok: false, error: 'Invalid recipient_domain' }, 400)
   }
   const start = parseDateParam(url.searchParams.get('start'))
   const end = parseDateParam(url.searchParams.get('end'))
-  const cursor = parseMessageCursor(url.searchParams.get('cursor'))
+  const rawCursor = url.searchParams.get('cursor')
+  const cursor = parseMessageCursor(rawCursor)
   const sortOrder = parseSortOrder(url.searchParams.get('sort'))
   const pageSize = parseMessageLimit(url.searchParams.get('limit'))
+  const rawAfterId = url.searchParams.get('after_id')
+  const afterId = rawAfterId === null ? null : Number(rawAfterId)
+  if (afterId !== null && (rawCursor !== null || !/^\d+$/.test(rawAfterId) || !Number.isSafeInteger(afterId))) {
+    return jsonResponse({ ok: false, error: 'Invalid after_id' }, 400)
+  }
+  const includeTotal = !(cursor && url.searchParams.get('include_total') === '0')
 
   try {
-    const filters = { address, ...originals.filters, sender, subject, query, unread, starred, start, end }
+    const filters = { address, ...originals.filters, sender, from, to, subject, query, unread, tagId, recipientDomain, start, end }
+    // Read the watermark before the page so arrivals during the query can be seen next time.
+    const latestId = cursor ? null : await readLatestMessageId(env)
+    if (afterId !== null) {
+      const changed = latestId > afterId && await hasNewMatchingMessage(env, filters, afterId, latestId)
+      if (!changed) {
+        return jsonResponse({ ok: true, unchanged: true, latest_id: Math.max(afterId, latestId) })
+      }
+    }
     const [out, totalRow] = await readMessagePage(env, filters, {
       cursor,
       sortOrder,
       limit: pageSize + 1,
+      includeTotal,
     })
 
     const rows = Array.isArray(out?.results) ? out.results : []
@@ -204,10 +234,11 @@ export async function handleAdminMessageListRequest({ env, url, role }) {
 
     return jsonResponse({
       ok: true,
+      ...(latestId === null ? {} : { latest_id: latestId }),
       messages,
       page_info: {
         count: messages.length,
-        total_count: totalCount,
+        ...(includeTotal ? { total_count: totalCount } : {}),
         has_more: hasMore,
         next_cursor: nextCursor,
       },
@@ -226,7 +257,6 @@ export async function handleAdminMessageListRequest({ env, url, role }) {
       subject,
       query,
       unread,
-      starred,
       start,
       end,
       cursor: cursor ? `${cursor.receivedAt}|${cursor.id}` : '',
@@ -332,33 +362,6 @@ export async function handleAdminMessageReadRequest({ request, env, url }) {
       return missingMessagesTableResponse()
     }
     logError('Admin message read update failed', error, { path, ids: ids.join(',') })
-    return jsonResponse({ ok: false, error: 'Internal error' }, 500)
-  }
-}
-
-export async function handleAdminMessageStarRequest({ request, env, url }) {
-  const path = url.pathname
-  const { payload, ids, errorResponse } = await parseBatchMutationPayload(
-    request,
-    path,
-    'Admin message star'
-  )
-  if (errorResponse) return errorResponse
-
-  const starredValue = parseBooleanFlag(payload?.starred, true)
-  if (starredValue == null) {
-    return jsonResponse({ ok: false, error: 'Invalid starred' }, 400)
-  }
-
-  try {
-    const result = await updateMessageStarState(env, ids, starredValue)
-    invalidateAnalysisMemoryCache()
-    return jsonResponse({ ok: true, updated: result?.meta?.changes || 0 })
-  } catch (error) {
-    if (isMessagesTableMissing(error)) {
-      return missingMessagesTableResponse()
-    }
-    logError('Admin message star update failed', error, { path, ids: ids.join(',') })
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }

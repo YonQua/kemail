@@ -384,8 +384,7 @@ export function createDomainsState() {
 
     async useGeneratedAddressInInbox() {
       if (!this.generatedEmail) return
-      this.switchTab('inbox')
-      await this.resetMailFilters({ address: this.generatedEmail })
+      await this.switchTab('inbox', { inboxFilters: { to: this.generatedEmail } })
     },
 
     get domainSyncButtonLabel() {

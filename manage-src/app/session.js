@@ -189,13 +189,15 @@ export function createSessionState() {
       const generation = ++this.authGeneration
       try {
         // 用内部消息列表验证鉴权，同时读取当前 key 是否具备管理员能力。
-        const data = await this.apiFetch('/api/admin/messages?limit=1')
+        const data = await this.apiFetch(this.buildMailListRequestPath())
         if (generation !== this.authGeneration) return false
         this.adminAccessAvailable = Boolean(data?.permissions?.admin)
         this.authorized = true
         // Restoring verifies credentials; only an explicit login changes storage preference.
         if (options.restore !== true) this.persistAuthSession()
+        this.applyFirstMailPage(data)
         this.loadInitialData()
+        this.scheduleInboxRefresh()
         return true
       } catch (e) {
         if (generation !== this.authGeneration) return false
@@ -345,7 +347,7 @@ export function createSessionState() {
 
     async loadInitialData() {
       this.fetchStats()
-      this.fetchMails()
+      this.loadInboxOptions()
       if (this.canUseAdminActions) {
         this.fetchManagedDomains({ silentForbidden: true })
         this.fetchGovernanceData({ force: false, showNotice: false })
@@ -361,11 +363,20 @@ export function createSessionState() {
       return Boolean(this.adminAccessAvailable)
     },
 
-    switchTab(nextTab) {
+    switchTab(nextTab, { inboxFilters } = {}) {
       if ((nextTab === 'domains' || nextTab === 'governance') && !this.canUseAdminActions) {
         nextTab = 'inbox'
       }
+      const previousTab = this.activeTab
+      if (previousTab === 'inbox' && nextTab !== 'inbox') this.cancelSearchFilters()
       this.activeTab = nextTab
+      if (nextTab === 'inbox' && previousTab !== nextTab) void this.loadInboxOptions()
+      if (nextTab === 'inbox' && (inboxFilters ||
+          (previousTab !== nextTab && (this.hasAppliedMailFilters || this.mailQueryDraft.query)))) {
+        this.scheduleInboxRefresh()
+        return this.resetMailFilters(inboxFilters)
+      }
+      if (previousTab !== nextTab) this.scheduleInboxRefresh({ immediate: true })
       if (nextTab === 'dashboard') {
         const shouldRefresh =
           this.statsNeedsRefresh ||

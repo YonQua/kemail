@@ -2,6 +2,7 @@ import { DEFAULT_MESSAGE_LIMIT, MAX_MESSAGE_LIMIT } from '../shared/constants.js
 import { normalizeText } from '../shared/text.js'
 
 export const MESSAGE_TABLE = 'emails'
+export const RECIPIENT_TAG_IDS = '(SELECT json_group_array(tag_id) FROM recipient_tags WHERE recipient_tags.recipient_key = emails.recipient_key) AS tag_ids'
 
 export function parseMessageLimit(rawValue) {
   const parsed = parseInt(rawValue || '', 10)
@@ -48,11 +49,11 @@ export function messageContains(column) {
 export const ORIGINAL_ADDRESS_FILTERS = ['original_sender', 'original_recipient']
 
 export function hasMessageAddressFilter(filters) {
-  return Boolean(filters.address || filters.sender || ORIGINAL_ADDRESS_FILTERS.some((field) => filters[field]))
+  return Boolean(filters.address || filters.sender || filters.from || filters.to || ORIGINAL_ADDRESS_FILTERS.some((field) => filters[field]))
 }
 
 export function buildMessageFilterConditions(options) {
-  const { address, sender, subject, query, start, end, unread, starred } = options
+  const { address, sender, from, to, subject, query, start, end, unread, tagId, recipientDomain } = options
   const conditions = []
   const params = []
 
@@ -73,6 +74,16 @@ export function buildMessageFilterConditions(options) {
     params.push(sender)
   }
 
+  if (from) {
+    conditions.push("instr(lower(COALESCE(NULLIF(original_sender, ''), sender)), lower(?)) > 0")
+    params.push(from)
+  }
+
+  if (to) {
+    conditions.push("recipient_key = lower(?)")
+    params.push(to)
+  }
+
   if (subject) {
     conditions.push(messageContains('subject'))
     params.push(subject)
@@ -88,8 +99,14 @@ export function buildMessageFilterConditions(options) {
     conditions.push('is_read = 0')
   }
 
-  if (starred) {
-    conditions.push('is_starred = 1')
+  if (tagId) {
+    conditions.push('recipient_key IN (SELECT recipient_key FROM recipient_tags WHERE tag_id = ?)')
+    params.push(tagId)
+  }
+
+  if (recipientDomain) {
+    conditions.push('recipient_domain = ?')
+    params.push(recipientDomain)
   }
 
   if (start) {

@@ -1,11 +1,11 @@
-import { buildMessageCountQuery, buildMessageListQuery, buildMessageFilterConditions, hasMessageAddressFilter, MESSAGE_TABLE } from './query.js'
+import { buildMessageCountQuery, buildMessageListQuery, buildMessageFilterConditions, hasMessageAddressFilter, MESSAGE_TABLE, RECIPIENT_TAG_IDS } from './query.js'
 
 export { MESSAGE_TABLE }
 
 export const MESSAGE_SUMMARY_FIELDS =
-  'id, recipient, sender, original_sender, original_recipient, subject, preview_text, received_at, is_read, is_starred'
+  'id, recipient, sender, original_sender, original_recipient, subject, preview_text, received_at, is_read'
 export const MESSAGE_DETAIL_FIELDS =
-  'id, recipient, sender, original_sender, original_recipient, subject, preview_text, text_body, html_body, raw_source, headers_json, attachments_json, artifacts_json, source_available, source_truncated, parse_status, received_at, is_read, is_starred'
+  'id, recipient, sender, original_sender, original_recipient, subject, preview_text, text_body, html_body, raw_source, headers_json, attachments_json, artifacts_json, source_available, source_truncated, parse_status, received_at, is_read'
 // Keep the schema check for raw_source while excluding its value from the D1 result.
 const MESSAGE_DETAIL_FIELDS_WITHOUT_SOURCE = MESSAGE_DETAIL_FIELDS.replace(
   'raw_source',
@@ -152,31 +152,38 @@ export async function deleteMessagesByIds(env, ids) {
     .run()
 }
 
-async function updateMessageBooleanState(env, ids, column, value) {
+export async function updateMessageReadState(env, ids, value) {
   if (!Array.isArray(ids) || ids.length === 0) {
     return { meta: { changes: 0 } }
   }
 
   return env.DB.prepare(
-    `UPDATE ${MESSAGE_TABLE} SET ${column} = ? WHERE id IN (SELECT value FROM json_each(?))`
+    `UPDATE ${MESSAGE_TABLE} SET is_read = ? WHERE id IN (SELECT value FROM json_each(?))`
   )
     .bind(value ? 1 : 0, JSON.stringify(ids))
     .run()
 }
 
-export async function updateMessageReadState(env, ids, readValue) {
-  return updateMessageBooleanState(env, ids, 'is_read', readValue)
+export async function readLatestMessageId(env) {
+  const row = await env.DB.prepare(`SELECT MAX(id) AS id FROM ${MESSAGE_TABLE}`).first()
+  return Number(row?.id || 0)
 }
 
-export async function updateMessageStarState(env, ids, starredValue) {
-  return updateMessageBooleanState(env, ids, 'is_starred', starredValue)
+export async function hasNewMatchingMessage(env, filters, afterId, latestId) {
+  const { conditions, params } = buildMessageFilterConditions(filters)
+  conditions.unshift('id > ?', 'id <= ?')
+  const row = await env.DB.prepare(
+    `SELECT id FROM ${MESSAGE_TABLE} NOT INDEXED WHERE ${conditions.join(' AND ')} LIMIT 1`
+  ).bind(afterId, latestId, ...params).first()
+  return Boolean(row)
 }
 
 export function readMessagePage(env, filters, page) {
-  const list = buildMessageListQuery(MESSAGE_SUMMARY_FIELDS, { ...filters, ...page })
-  const count = buildMessageCountQuery(filters)
+  const fields = `${MESSAGE_SUMMARY_FIELDS}, recipient_key, ${RECIPIENT_TAG_IDS}`
+  const list = buildMessageListQuery(fields, { ...filters, ...page })
+  const count = page.includeTotal === false ? null : buildMessageCountQuery(filters)
   return Promise.all([
     env.DB.prepare(list.sql).bind(...list.params).all(),
-    env.DB.prepare(count.sql).bind(...count.params).first(),
+    count ? env.DB.prepare(count.sql).bind(...count.params).first() : null,
   ])
 }

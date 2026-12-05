@@ -1,7 +1,8 @@
 import { API_AUTH_LEVEL, API_RATE_LIMIT_CLASS } from './policy.js'
+import { listTags, listRecipientDomains, attachRecipientTag, detachRecipientTag, renameTag, deleteTag } from '../messages/tags.js'
 import { APP_VERSION, APP_RELEASE_TAG } from '../../version.js'
 import { jsonResponse } from './response.js'
-import { handleAdminMessageBatchDeleteRequest, getAdminMessage, deleteAdminMessage, handleAdminMessageListRequest, handleAdminMessageReadRequest, handleAdminMessageStarRequest, handleMessagesNextRequest } from '../messages/http.js'
+import { handleAdminMessageBatchDeleteRequest, getAdminMessage, deleteAdminMessage, handleAdminMessageListRequest, handleAdminMessageReadRequest, handleMessagesNextRequest } from '../messages/http.js'
 import { handleAnalysisSendersRequest, handleAnalysisSummaryRequest, handleAnalysisTrendRequest } from '../analysis/http.js'
 import { handleAdminOpenApiRequest } from './docs.js'
 import { handleIssuableDomainsRequest, handleMailboxCreateRequest, handleManagedDomainBatchPolicyRequest, handleManagedDomainPolicyRequest, handleManagedDomainsRequest, handleManagedDomainSyncRequest } from '../domains/http.js'
@@ -73,13 +74,37 @@ const API_ROUTE_DEFINITIONS = Object.freeze([
     },
   }),
   defineRoute({
-    path: '/api/admin/messages/star',
+    path: '/api/admin/tags',
     operations: {
-      PUT: {
-        auth: API_AUTH_LEVEL.ADMIN,
-        rateLimit: API_RATE_LIMIT_CLASS.WRITE,
-        run: handleAdminMessageStarRequest,
-      },
+      GET: { auth: API_AUTH_LEVEL.READ, rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ, run: listTags },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/messages/domains',
+    operations: {
+      GET: { auth: API_AUTH_LEVEL.READ, rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ, run: listRecipientDomains },
+    },
+  }),
+  defineRoute({
+    pattern: /^\/api\/admin\/tags\/(\d+)$/,
+    params: (match) => ({ tagId: Number(match[1]) }),
+    operations: {
+      PUT: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.WRITE, run: renameTag },
+      DELETE: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.WRITE, run: deleteTag },
+    },
+  }),
+  defineRoute({
+    pattern: /^\/api\/admin\/messages\/(\d+)\/tags$/,
+    params: (match) => ({ id: Number(match[1]) }),
+    operations: {
+      POST: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.WRITE, run: attachRecipientTag },
+    },
+  }),
+  defineRoute({
+    pattern: /^\/api\/admin\/messages\/(\d+)\/tags\/(\d+)$/,
+    params: (match) => ({ id: Number(match[1]), tagId: Number(match[2]) }),
+    operations: {
+      DELETE: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.WRITE, run: detachRecipientTag },
     },
   }),
   defineRoute({

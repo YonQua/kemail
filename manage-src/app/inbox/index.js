@@ -15,39 +15,31 @@ const AVATAR_TONE_CLASSES = [
 const MAIL_DETAIL_CACHE_LIMIT = 20
 const MAIL_DETAIL_TIMEOUT_MS = 15000
 const MAIL_PAGE_SIZE = 50
+const MAIL_REFRESH_INTERVAL_MS = 60000
+const MAIL_REFRESH_TIMEOUT_MS = 10000
 const MAIL_READ_BATCH_DELAY_MS = 150
 const MAIL_READ_INTERVAL_MS = 1100
 const MAIL_MUTATION_BATCH_SIZE = 100
-const ADDRESS_FILTER_LABELS = {
-  original_sender: '原始发件人',
-  original_recipient: '原始收件人',
-  sender: '发件人包含',
+const SEARCH_FILTER_LABELS = {
+  from: '发件人',
+  to: '收件人',
+  subject: '主题',
 }
-const ADDRESS_QUERY_FIELDS = ['address', ...Object.keys(ADDRESS_FILTER_LABELS)]
+const SEARCH_QUERY_FIELDS = Object.keys(SEARCH_FILTER_LABELS)
 
-function createDefaultMailQuery() {
-  return {
-    address: '',
-    sender: '',
-    original_sender: '',
-    original_recipient: '',
-    query: '',
-    sort: 'desc',
-    unread: false,
-    starred: false,
-  }
+const SEARCH_TEXT_FIELDS = ['query', ...SEARCH_QUERY_FIELDS]
+
+function normalizeSearchText(query = {}) {
+  return Object.fromEntries(SEARCH_TEXT_FIELDS.map((field) => [field, String(query[field] || '').trim()]))
 }
 
 function normalizeMailQuery(query = {}) {
   return {
-    address: String(query?.address || '').trim(),
-    sender: String(query?.sender || '').trim(),
-    original_sender: String(query?.original_sender || '').trim(),
-    original_recipient: String(query?.original_recipient || '').trim(),
-    query: String(query?.query || '').trim(),
-    sort: query?.sort === 'asc' ? 'asc' : 'desc',
-    unread: query?.unread === true,
-    starred: query?.starred === true,
+    ...normalizeSearchText(query),
+    sort: query.sort === 'asc' ? 'asc' : 'desc',
+    unread: query.unread === true,
+    tagId: String(query.tagId || ''),
+    recipientDomain: query.recipientDomain || '',
   }
 }
 
@@ -75,12 +67,10 @@ function extractMailAddress(value) {
   return text.match(/<([^<>]+)>/)?.[1]?.trim() || text
 }
 
-function buildReaderAddress(value, address, original, field, originalField, addressLabel) {
+function buildReaderAddress(value, address, original) {
   return {
     value: original || value,
-    title: original && original !== address ? `${original}\n${addressLabel}：${address}` : value,
     address: original || address,
-    filterField: original ? originalField : field,
   }
 }
 
@@ -144,7 +134,7 @@ function normalizeMailPageInfo(data = {}) {
   const pageInfo = data?.page_info || {}
   return {
     count: Number(pageInfo.count || 0),
-    totalCount: Number(pageInfo.total_count || 0),
+    totalCount: pageInfo.total_count,
     hasMore: pageInfo.has_more === true,
     nextCursor: String(pageInfo.next_cursor || ''),
   }
@@ -167,7 +157,193 @@ function mergeMailSummaries(existing = [], incoming = []) {
 
 export function createInboxState() {
   return {
+    inboxTags: [],
+    inboxDomains: [],
+    tagBusy: false,
+    tagError: '',
+    editingTagId: null,
+
+    tagCatalogRequest: 0,
+    domainCatalogRequest: 0,
+
+    async loadInboxCatalog(path, valueField, requestField, stateField, silent = false) {
+      const generation = this.authGeneration
+      const request = ++this[requestField]
+      const isCurrent = () => generation === this.authGeneration && request === this[requestField]
+      try {
+        const data = await this.apiFetch(path)
+        if (isCurrent()) this[stateField] = data[valueField] || []
+      } catch {
+        if (!silent && isCurrent()) this.showError('筛选选项加载失败，请刷新重试')
+      }
+    },
+
+    loadTagCatalog() {
+      return this.loadInboxCatalog('/api/admin/tags', 'tags', 'tagCatalogRequest', 'inboxTags')
+    },
+
+    loadDomainCatalog(silent = false) {
+      return this.loadInboxCatalog('/api/admin/messages/domains', 'domains', 'domainCatalogRequest', 'inboxDomains', silent)
+    },
+
+    loadInboxOptions() {
+      return Promise.all([this.loadTagCatalog(), this.loadDomainCatalog()])
+    },
+
+    refreshInboxManually() {
+      return Promise.all([this.loadInboxOptions(), this.fetchMails()])
+    },
+
+    changeTagFilter(event) {
+      return this.updateAppliedMailFilters({ tagId: event.target.value })
+    },
+
+    changeDomainFilter(event) {
+      return this.updateAppliedMailFilters({ recipientDomain: event.target.value })
+    },
+
+    get inboxTagsEmpty() {
+      return this.inboxTags.length === 0
+    },
+
+    get inboxTagOptions() {
+      return this.inboxTags.map((tag) => ({
+        ...tag,
+        label: `${tag.name}（${tag.recipient_count}）`,
+        selected: String(tag.id) === this.mailQueryApplied.tagId,
+      }))
+    },
+
+    get inboxDomainOptions() {
+      return this.inboxDomains.map((domain) => ({ domain, selected: domain === this.mailQueryApplied.recipientDomain }))
+    },
+
+    resolveMailTags(mail) {
+      return this.inboxTags.filter((tag) => mail.tag_ids?.includes(tag.id))
+    },
+
+    get readerTags() {
+      return this.activeMail?.tags || []
+    },
+
+    get hasReaderTags() {
+      return this.readerTags.length > 0
+    },
+
+    handleTagEnter(event) {
+      if (event.isComposing) event.preventDefault()
+    },
+
+    async saveRecipientTag(event) {
+      const form = event.currentTarget
+      const id = this.activeMail?.id
+      if (!id) return
+      const name = String(new FormData(form).get('name') || '').trim()
+      if (!name) return
+      if (await this.writeInboxTag(`/api/admin/messages/${id}/tags`, 'POST', { name })) form.reset()
+    },
+
+    removeRecipientTag(event) {
+      const id = this.activeMail?.id
+      if (id) return this.writeInboxTag(`/api/admin/messages/${id}/tags/${event.currentTarget.dataset.tagId}`, 'DELETE')
+    },
+
+    get managedInboxTags() {
+      return this.inboxTags.map((tag) => ({
+        ...tag,
+        recipientLabel: `${tag.recipient_count} 个收件人`,
+        editing: tag.id === this.editingTagId,
+        viewing: tag.id !== this.editingTagId,
+      }))
+    },
+
+    resetTagManagerEditor() {
+      this.editingTagId = null
+      this.tagError = ''
+    },
+
+    editInboxTag(event) {
+      const row = event.currentTarget.closest('.inbox-tag-manager-row')
+      this.tagError = ''
+      this.editingTagId = Number(event.currentTarget.dataset.tagId)
+      this.$nextTick(() => {
+        const input = row.querySelector('input[name="name"]')
+        input?.focus()
+        input?.select()
+      })
+    },
+
+    openTagsManager() {
+      this.resetTagManagerEditor()
+      this.$refs.tagsManager.showModal()
+    },
+
+    closeTagsManager() {
+      this.$refs.tagsManager.close()
+    },
+
+    async renameInboxTag(event) {
+      const form = event.currentTarget
+      const id = Number(form.dataset.tagId)
+      const name = String(new FormData(form).get('name') || '').trim()
+      if (!name) {
+        this.tagError = '请输入标签名称'
+        return
+      }
+      const saved = await this.writeInboxTag(`/api/admin/tags/${id}`, 'PUT', { name })
+      if (saved && this.editingTagId === id) this.resetTagManagerEditor()
+    },
+
+    deleteInboxTag(event) {
+      const { tagId, tagName } = event.currentTarget.dataset
+      if (!confirm(`删除标签「${tagName}」及其所有地址关联？`)) return
+      return this.writeInboxTag(`/api/admin/tags/${tagId}`, 'DELETE', undefined, tagId)
+    },
+
+    async writeInboxTag(path, method, body, deletedTag = '') {
+      if (this.tagBusy || !this.canUseAdminActions) return false
+      const generation = this.authGeneration
+      this.tagBusy = true
+      this.tagError = ''
+      try {
+        const result = await this.apiFetch(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) })
+        if (generation !== this.authGeneration) return false
+        this.scheduleInboxRefresh()
+        const pendingList = this.isRefreshing || this.mailLoadingMore
+        let membershipChanged = false
+        const selectedTagId = Number(this.mailQueryApplied.tagId)
+        if (Array.isArray(result.tag_ids)) {
+          for (const mail of new Set([...this.mails, this.activeMail])) {
+            if (!mail || mail.recipient_key !== result.recipient_key) continue
+            membershipChanged ||= Boolean(selectedTagId) &&
+              Boolean(mail.tag_ids?.includes(selectedTagId)) !== result.tag_ids.includes(selectedTagId)
+            mail.tag_ids = result.tag_ids
+          }
+        }
+
+        const catalog = this.loadTagCatalog()
+        if (deletedTag && this.mailQueryApplied.tagId === deletedTag) {
+          await this.updateAppliedMailFilters({ tagId: '' })
+        } else if (membershipChanged || (pendingList && (deletedTag || Array.isArray(result.tag_ids)))) {
+          await this.fetchMails()
+        }
+        await catalog
+        return generation === this.authGeneration
+      } catch (error) {
+        if (generation === this.authGeneration) {
+          const message = '标签操作失败：' + error.message
+          if (this.$refs.tagsManager?.open) this.tagError = message
+          else this.showError(message)
+        }
+        return false
+      } finally {
+        if (generation === this.authGeneration) this.tagBusy = false
+      }
+    },
+
     resetInboxPaginationState() {
+      this.stopInboxRefresh()
+      this.inboxLatestId = null
       this.mailLoadingMore = false
       this.mailNextCursor = ''
       this.mailHasMore = false
@@ -178,9 +354,15 @@ export function createInboxState() {
     },
 
     resetInboxQueryState() {
+      this.inboxTags = []
+      this.inboxDomains = []
+      this.tagBusy = false
+      this.resetTagManagerEditor()
+      this.closeSearchFilters()
+      this.mailListFailed = false
       this.mails = []
-      this.mailQueryDraft = createDefaultMailQuery()
-      this.mailQueryApplied = createDefaultMailQuery()
+      this.mailQueryDraft = normalizeSearchText()
+      this.mailQueryApplied = normalizeMailQuery()
       this.selectedIds = []
     },
 
@@ -198,8 +380,8 @@ export function createInboxState() {
 
     mails: [],
     // List Query State
-    mailQueryDraft: createDefaultMailQuery(),
-    mailQueryApplied: createDefaultMailQuery(),
+    mailQueryDraft: normalizeSearchText(),
+    mailQueryApplied: normalizeMailQuery(),
     selectedIds: [],
     isRefreshing: false,
     mailLoadingMore: false,
@@ -223,25 +405,91 @@ export function createInboxState() {
     mailReadNotBefore: 0,
     mailReadEpoch: 0,
 
-    updateSearchAddress(event) {
-      this.mailQueryDraft.address = String(event?.target?.value || '')
+    mailListFailed: false,
+
+    get searchFilterFields() {
+      return Object.entries(SEARCH_FILTER_LABELS).map(([field, label]) => ({
+        field, label, value: this.mailQueryDraft[field],
+      }))
+    },
+
+    updateSearchField(event) {
+      const { field } = event.target.dataset
+      if (Object.hasOwn(SEARCH_FILTER_LABELS, field)) {
+        this.mailQueryDraft[field] = event.target.value
+      }
+    },
+
+    openSearchFilters() {
+      this.$refs.inboxSearchDialog.showModal()
+    },
+
+    closeSearchFilters() {
+      const dialog = this.$refs?.inboxSearchDialog
+      if (dialog?.open) dialog.close()
+    },
+
+    cancelSearchFilters() {
+      for (const field of SEARCH_QUERY_FIELDS) {
+        this.mailQueryDraft[field] = this.mailQueryApplied[field]
+      }
+      this.closeSearchFilters()
+    },
+
+    get hasKeywordInput() {
+      return Boolean(this.mailQueryDraft.query || this.mailQueryApplied.query)
+    },
+
+    clearSearchKeyword() {
+      this.mailQueryDraft.query = ''
+      if (this.mailQueryApplied.query) return this.updateAppliedMailFilters({ query: '' })
     },
 
     updateFilterKeyword(event) {
       this.mailQueryDraft.query = String(event?.target?.value || '')
     },
 
-    updateSortOrder(event) {
-      this.mailQueryDraft.sort = String(event?.target?.value || 'desc') === 'asc' ? 'asc' : 'desc'
-      this.applyMailFilters()
+    get inboxViewOrder() {
+      const { sort, unread } = this.mailQueryApplied
+      return unread ? `unread-${sort}` : sort
+    },
+
+    updateInboxViewOrder(event) {
+      const value = event.target.value
+      return this.updateAppliedMailFilters({
+        unread: value.startsWith('unread-'),
+        sort: value.endsWith('asc') ? 'asc' : 'desc',
+      })
+    },
+
+    submitSearchKeyword() {
+      return this.updateAppliedMailFilters({ query: this.mailQueryDraft.query })
     },
 
     async applyMailFilters() {
-      const nextQuery = normalizeMailQuery(this.mailQueryDraft)
-      this.mailQueryDraft = { ...nextQuery }
-      this.mailQueryApplied = { ...nextQuery }
-      this.clearActiveMailState()
-      this.clearSelectedIds()
+      this.closeSearchFilters()
+      const { from, to, subject } = this.mailQueryDraft
+      await this.updateAppliedMailFilters({ from, to, subject })
+    },
+
+    async updateAppliedMailFilters(changes) {
+      const query = normalizeMailQuery({ ...this.mailQueryApplied, ...changes })
+      for (const field of SEARCH_TEXT_FIELDS) {
+        if (Object.hasOwn(changes, field)) this.mailQueryDraft[field] = query[field]
+      }
+      await this.commitMailQuery(query)
+    },
+
+    async commitMailQuery(query) {
+      if (Object.keys(query).some((field) => query[field] !== this.mailQueryApplied[field])) {
+        this.mailQueryApplied = query
+        this.clearActiveMailState()
+        this.mails = []
+        this.selectedIds = []
+        this.mailNextCursor = ''
+        this.mailHasMore = false
+        this.mailServerTotal = 0
+      }
       await this.fetchMails()
     },
 
@@ -249,7 +497,7 @@ export function createInboxState() {
       const query = this.mailQueryApplied
       const params = new URLSearchParams()
       params.set('limit', String(options.limit || MAIL_PAGE_SIZE))
-      for (const field of ADDRESS_QUERY_FIELDS) {
+      for (const field of SEARCH_QUERY_FIELDS) {
         if (query[field]) params.set(field, query[field])
       }
       if (query.query) {
@@ -258,19 +506,23 @@ export function createInboxState() {
       if (query.unread) {
         params.set('unread', '1')
       }
-      if (query.starred) {
-        params.set('starred', '1')
-      }
+      if (query.tagId) params.set('tag_id', query.tagId)
+      if (query.recipientDomain) params.set('recipient_domain', query.recipientDomain)
       if (query.sort) {
         params.set('sort', query.sort)
       }
       if (options.cursor) {
         params.set('cursor', options.cursor)
+        if (options.includeTotal === false) params.set('include_total', '0')
+      }
+      if (options.afterId != null) {
+        params.set('after_id', String(options.afterId))
       }
       return `/api/admin/messages?${params.toString()}`
     },
 
     applyMailListResponse(data, options = {}) {
+      this.mailListFailed = false
       if (typeof data?.permissions?.admin === 'boolean') {
         this.adminAccessAvailable = data.permissions.admin
       }
@@ -282,14 +534,19 @@ export function createInboxState() {
         this.confirmedMailReadIds.has(mail.id) ? { ...mail, is_read: 1 } : mail
       ))
 
-      this.mailServerTotal = pageInfo.totalCount
+      if (Number.isFinite(pageInfo.totalCount)) this.mailServerTotal = pageInfo.totalCount
       this.mailNextCursor = pageInfo.nextCursor
       this.mailHasMore = pageInfo.hasMore
       if (!options.append && this.selectedIds.length) {
-        this.selectedIds = []
+        if (options.background) {
+          const visibleIds = new Set(decorated.map((mail) => String(mail.id)))
+          this.selectedIds = this.selectedIds.filter((id) => visibleIds.has(String(id)))
+        } else {
+          this.selectedIds = []
+        }
       }
       this.mails = options.append ? mergeMailSummaries(this.mails, decorated) : decorated
-      if (options.append) this.syncActiveMailReference()
+      if (options.append || options.background) this.syncActiveMailReference()
       if (this.mailQueryApplied.unread) {
         this.removeMailsFromList(this.mails.filter((mail) => mail.is_read).map((mail) => mail.id))
       }
@@ -320,7 +577,97 @@ export function createInboxState() {
 
     // --- Mail List & Actions --- //
 
+    inboxRefreshTimer: null,
+    inboxRefreshController: null,
+    inboxLatestId: null,
+
+    get canRefreshInboxInBackground() {
+      return this.authorized && this.activeTab === 'inbox' && document.visibilityState === 'visible'
+    },
+
+    stopInboxRefresh() {
+      clearTimeout(this.inboxRefreshTimer)
+      this.inboxRefreshTimer = null
+      this.inboxRefreshController?.abort()
+      this.inboxRefreshController = null
+    },
+
+    scheduleInboxRefresh({ immediate = false } = {}) {
+      this.stopInboxRefresh()
+      if (!this.canRefreshInboxInBackground) return
+      this.inboxRefreshTimer = setTimeout(() => this.refreshInboxInBackground(), immediate ? 0 : MAIL_REFRESH_INTERVAL_MS)
+    },
+
+    handleInboxVisibilityChange() {
+      this.flushMailReadsOnHidden()
+      this.scheduleInboxRefresh({ immediate: true })
+    },
+
+    async refreshInboxInBackground() {
+      this.inboxRefreshTimer = null
+      if (!this.canRefreshInboxInBackground) return
+      if (this.isRefreshing || this.mailLoadingMore) {
+        this.scheduleInboxRefresh()
+        return
+      }
+
+      const requestToken = this.mailRequestToken
+      const controller = new AbortController()
+      this.inboxRefreshController = controller
+      const timeout = setTimeout(() => controller.abort(), MAIL_REFRESH_TIMEOUT_MS)
+      try {
+        let messages = []
+        const loadedCount = Math.max(MAIL_PAGE_SIZE, this.mails.length)
+        let cursor = ''
+        let data
+        let latestId
+        let totalCount
+        do {
+          const limit = Math.min(MAIL_PAGE_SIZE, loadedCount - messages.length)
+          const afterId = cursor ? null : this.inboxLatestId
+          data = await this.apiFetch(this.buildMailListRequestPath({
+            cursor, limit, afterId, includeTotal: !cursor,
+          }), { signal: controller.signal })
+          if (controller.signal.aborted || requestToken !== this.mailRequestToken) return
+          if (data.unchanged === true) {
+            if (Number.isSafeInteger(data.latest_id)) this.inboxLatestId = data.latest_id
+            return
+          }
+          if (!Array.isArray(data.messages)) return
+          if (!cursor) {
+            latestId = data.latest_id
+            totalCount = data.page_info?.total_count
+          }
+          messages = mergeMailSummaries(messages, data.messages)
+          const nextCursor = data.page_info?.has_more ? data.page_info.next_cursor : ''
+          if (nextCursor && nextCursor === cursor) return
+          cursor = nextCursor
+        } while (cursor && messages.length < loadedCount)
+
+        this.applyMailListResponse({
+          ...data, messages, page_info: { ...data.page_info, total_count: totalCount },
+        }, { background: true })
+        if (Number.isSafeInteger(latestId)) this.inboxLatestId = latestId
+        if (!this.activeMail && this.mails.length) this.syncReaderAfterRefresh()
+        void this.loadDomainCatalog(true)
+      } catch {
+        // Manual refresh reports errors. Background failures retry on the next tick.
+      } finally {
+        clearTimeout(timeout)
+        if (this.inboxRefreshController === controller) this.scheduleInboxRefresh()
+      }
+    },
+
+    applyFirstMailPage(data) {
+      this.applyMailListResponse(data)
+      if (Number.isSafeInteger(data.latest_id)) this.inboxLatestId = data.latest_id
+      this.syncReaderAfterRefresh()
+    },
+
     async fetchMails() {
+      this.inboxRefreshController?.abort()
+      this.inboxLatestId = null
+      this.mailListFailed = false
       this.cancelDetailRequest()
       this.detailCache.clear()
       this.confirmedMailReadIds.clear()
@@ -331,10 +678,10 @@ export function createInboxState() {
       try {
         const data = await this.apiFetch(this.buildMailListRequestPath())
         if (requestToken !== this.mailRequestToken) return
-        this.applyMailListResponse(data, { append: false })
-        this.syncReaderAfterRefresh()
+        this.applyFirstMailPage(data)
       } catch (e) {
         if (requestToken !== this.mailRequestToken) return
+        this.mailListFailed = true
         this.showError('邮件列表加载失败: ' + e.message)
       } finally {
         if (requestToken === this.mailRequestToken) {
@@ -353,12 +700,14 @@ export function createInboxState() {
         return
       }
 
+      this.inboxRefreshController?.abort()
       const requestToken = ++this.mailRequestToken
       this.mailLoadingMore = true
       try {
         const data = await this.apiFetch(
           this.buildMailListRequestPath({
             cursor: this.mailNextCursor,
+            includeTotal: false,
           })
         )
         if (requestToken !== this.mailRequestToken) return
@@ -373,32 +722,18 @@ export function createInboxState() {
       }
     },
 
-    get appliedAddressFilters() {
-      return Object.entries(ADDRESS_FILTER_LABELS)
+    get appliedSearchFilters() {
+      return Object.entries(SEARCH_FILTER_LABELS)
         .filter(([field]) => this.mailQueryApplied[field])
-        .map(([field, label]) => ({ field, label, address: this.mailQueryApplied[field] }))
+        .map(([field, label]) => ({ field, label, value: this.mailQueryApplied[field] }))
     },
 
     get hasAppliedMailFilters() {
       const query = this.mailQueryApplied
-      return ADDRESS_QUERY_FIELDS.some((field) => Boolean(query[field])) ||
-        Boolean(query.query || query.unread || query.starred)
+      return SEARCH_QUERY_FIELDS.some((field) => Boolean(query[field])) ||
+        Boolean(query.query || query.unread || query.tagId || query.recipientDomain)
     },
 
-    toggleUnreadFilter() {
-      this.mailQueryDraft.unread = !this.mailQueryDraft.unread
-      this.applyMailFilters()
-    },
-    toggleStarFilter() {
-      this.mailQueryDraft.starred = !this.mailQueryDraft.starred
-      this.applyMailFilters()
-    },
-    get unreadFilterButtonClass() {
-      return { 'btn-primary': this.mailQueryApplied.unread }
-    },
-    get starFilterButtonClass() {
-      return { 'btn-primary': this.mailQueryApplied.starred }
-    },
     get mailCountLabel() {
       return `已加载 ${this.mails.length} 封 · 查询时共 ${this.mailServerTotal} 封`
     },
@@ -421,22 +756,12 @@ export function createInboxState() {
       return this.mails.length === 0 && !this.mailHasMore
     },
     get mailEmptyStateLabel() {
+      if (this.isRefreshing) return '正在加载邮件…'
+      if (this.mailListFailed) return '加载失败，请刷新列表重试'
       return this.hasAppliedMailFilters ? '没有匹配当前筛选条件的邮件' : '没有找到邮件'
     },
     get batchActionsClass() {
       return { 'is-hidden': !this.hasSelectedIds }
-    },
-    isAllVisibleSelected() {
-      const visibleIds = this.mails.map((m) => String(m.id))
-      if (!visibleIds.length) return false
-      const selected = new Set(this.selectedIds.map((id) => String(id)))
-      return visibleIds.every((id) => selected.has(id))
-    },
-    get selectAllButtonClass() {
-      return { 'btn-primary': this.isAllVisibleSelected() }
-    },
-    get selectAllButtonLabel() {
-      return this.isAllVisibleSelected() ? '取消全选' : '全选当前'
     },
     get refreshButtonLabel() {
       return this.isRefreshing ? '正在刷新' : '刷新列表'
@@ -445,20 +770,6 @@ export function createInboxState() {
       this.selectedIds = []
       this.refreshMailUiState()
     },
-    toggleSelectAllVisible() {
-      const visibleIds = this.mails.map((m) => String(m.id))
-      if (!visibleIds.length) return
-      const selected = new Set(this.selectedIds.map((id) => String(id)))
-      const allSelected = visibleIds.every((id) => selected.has(id))
-      if (allSelected) {
-        this.selectedIds = this.selectedIds.filter((id) => !visibleIds.includes(String(id)))
-      } else {
-        visibleIds.forEach((id) => selected.add(id))
-        this.selectedIds = Array.from(selected)
-      }
-      this.refreshMailUiState()
-    },
-
     // Avatar Logic
     getAvatarInitial(sender) {
       if (!sender) return '?'
@@ -487,10 +798,12 @@ export function createInboxState() {
     },
 
     decorateMailSummary(mail) {
+      const inbox = this
       const senderName = mail.original_sender || this.extractName(mail.sender)
       const initial = senderName && senderName !== '-' ? senderName.charAt(0).toUpperCase() : '?'
       return {
         ...mail,
+        get tags() { return inbox.resolveMailTags(this) },
         sender_name: senderName,
         received_label: this.formatDate(mail.received_at),
         subject_label: mail?.subject || '无主题',
@@ -499,8 +812,6 @@ export function createInboxState() {
         avatar_initial: initial,
         avatar_class: this.getAvatarToneClass(mail.sender),
         card_class: {},
-        star_button_class: {},
-        star_fill: 'none',
         is_selected: false,
       }
     },
@@ -518,10 +829,10 @@ export function createInboxState() {
         ...detail,
         attachments,
         sender_meta: buildReaderAddress(
-          detail?.sender, extractMailAddress(detail?.sender), detail?.original_sender, 'sender', 'original_sender', '转发地址'
+          detail?.sender, extractMailAddress(detail?.sender), detail?.original_sender
         ),
         recipient_meta: buildReaderAddress(
-          detail?.recipient, detail?.recipient, detail?.original_recipient, 'address', 'original_recipient', '投递地址'
+          detail?.recipient, detail?.recipient, detail?.original_recipient
         ),
         subject_label: detail?.subject || '无主题',
         received_full_label: this.formatDateFull(detail?.received_at),
@@ -544,11 +855,6 @@ export function createInboxState() {
       const selectedIds = new Set(this.selectedIds.map((id) => String(id)))
       this.mails.forEach((mail) => {
         this.updateMailCardClass(mail, mail.id === activeMailId)
-        const starred = Boolean(mail.is_starred)
-        if (mail.star_button_class?.starred !== starred) {
-          mail.star_button_class = { starred }
-        }
-        mail.star_fill = mail.is_starred ? 'currentColor' : 'none'
         mail.is_selected = selectedIds.has(String(mail.id))
       })
     },
@@ -656,31 +962,26 @@ export function createInboxState() {
 
     async filterMailAddress(event) {
       const { field, address } = event.currentTarget.dataset
-      if (!address || !ADDRESS_QUERY_FIELDS.includes(field)) return
-      if (field === 'original_sender' || field === 'original_recipient') {
-        const { original_sender, original_recipient } = this.mailQueryApplied
-        await this.resetMailFilters({ original_sender, original_recipient, [field]: address })
-        return
-      }
-      await this.resetMailFilters({ [field]: address })
+      if (!address || field === 'subject' || !SEARCH_QUERY_FIELDS.includes(field)) return
+      await this.updateAppliedMailFilters({ [field]: address })
     },
 
     async resetMailFilters(filters = {}) {
-      this.mailQueryDraft = { ...createDefaultMailQuery(), ...filters, sort: this.mailQueryApplied.sort }
-      await this.applyMailFilters()
+      const query = normalizeMailQuery({ ...filters, sort: this.mailQueryApplied.sort })
+      this.mailQueryDraft = normalizeSearchText(query)
+      this.closeSearchFilters()
+      await this.commitMailQuery(query)
     },
 
-    async clearAddressFilter(event) {
+    async clearSearchFilter(event) {
       const { field } = event.currentTarget.dataset
-      if (!Object.hasOwn(ADDRESS_FILTER_LABELS, field)) return
-      this.mailQueryDraft = { ...this.mailQueryApplied, [field]: '' }
-      await this.applyMailFilters()
+      if (!Object.hasOwn(SEARCH_FILTER_LABELS, field)) return
+      await this.updateAppliedMailFilters({ [field]: '' })
     },
 
     showMailDetail(detail) {
       // Content is cached; mutable flags follow the current list and confirmed writes.
       detail.is_read = Boolean(this.activeMail.is_read || this.confirmedMailReadIds.has(detail.id))
-      detail.is_starred = this.activeMail.is_starred
       this.activeMailDetail = detail
       this.renderMode = detail.content?.html ? 'html' : 'text'
       this.resetDetailScroll()
@@ -969,40 +1270,6 @@ export function createInboxState() {
 
     // --- Batch actions --- //
 
-    async toggleStarByEvent(event) {
-      const mailId = this.readMailIdFromEvent(event)
-      if (!mailId) return
-      const mail = this.findMailById(mailId)
-      if (!mail) return
-      await this.toggleStar(mail)
-    },
-
-    async toggleStar(mail) {
-      const generation = this.authGeneration
-      if (!this.canUseAdminActions) {
-        this.showError('当前密钥为只读，无法修改星标')
-        return
-      }
-      const nextStar = !mail.is_starred
-      const id = mail.id
-      try {
-        await this.apiFetch('/api/admin/messages/star', {
-          method: 'PUT',
-          body: JSON.stringify({ ids: [id], starred: nextStar ? 1 : 0 }),
-        })
-        if (generation !== this.authGeneration) return
-        if (this.activeMailDetail && this.activeMailDetail.id === id) {
-          this.activeMailDetail.is_starred = nextStar
-        }
-        await this.refetchCurrentMailQuery()
-        if (generation !== this.authGeneration) return
-        await this.refreshStatsAfterMutation()
-      } catch (e) {
-        if (generation !== this.authGeneration) return
-        this.showError('星标修改失败')
-      }
-    },
-
     toggleMailSelectionByEvent(event) {
       const mailId = this.readMailIdFromEvent(event)
       if (!mailId) return
@@ -1051,6 +1318,8 @@ export function createInboxState() {
       }
 
       try {
+        this.scheduleInboxRefresh()
+        this.detailCache.delete(id)
         const index = this.mails.findIndex((item) => item.id === id)
         const wasActive = this.activeMail?.id === id
         if (wasActive) {

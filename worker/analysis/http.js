@@ -59,7 +59,6 @@ export async function handleAnalysisSummaryRequest({ env, url }) {
           todayReceived: historicalSummary.todayReceived,
           last7DaysReceived: historicalSummary.last7DaysReceived,
           unread: currentSummary.unread,
-          starred: currentSummary.starred,
           historyStartDay: historicalSummary.historyStartDay,
           dayBucketTimezone: historyWindow.dayBucketTimezone,
           retentionDays: historyWindow.retentionDays,

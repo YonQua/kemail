@@ -107,14 +107,12 @@ export async function readCurrentMailboxSummary(env) {
   const row = await env.DB.prepare(
     `SELECT
        (SELECT COUNT(*) FROM ${MESSAGE_TABLE}) AS currentTotal,
-       (SELECT COUNT(*) FROM ${MESSAGE_TABLE} WHERE is_read = 0) AS unread,
-       (SELECT COUNT(*) FROM ${MESSAGE_TABLE} WHERE is_starred = 1) AS starred`
+       (SELECT COUNT(*) FROM ${MESSAGE_TABLE} WHERE is_read = 0) AS unread`
   ).first()
 
   return {
     currentTotal: normalizeCount(row, 'currentTotal'),
     unread: normalizeCount(row, 'unread'),
-    starred: normalizeCount(row, 'starred'),
   }
 }
 

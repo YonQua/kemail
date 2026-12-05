@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { updateMessageReadState, updateMessageStarState } from '../worker/messages/store.js'
+import { updateMessageReadState } from '../worker/messages/store.js'
 import { executeCleanupRule } from '../worker/governance/executor.js'
 
 function sqliteEnv(db, beforeRun = () => {}) {
@@ -29,21 +29,20 @@ for (const matchCount of [0, 100, 101, 200, 251]) {
       try {
         db.exec(`CREATE TABLE emails (
           id INTEGER PRIMARY KEY, recipient TEXT, sender TEXT, subject TEXT,
-          received_at TEXT, is_starred INTEGER
+          received_at TEXT
         )`)
-        const insert = db.prepare('INSERT INTO emails VALUES (?, ?, ?, ?, ?, ?)')
+        const insert = db.prepare('INSERT INTO emails VALUES (?, ?, ?, ?, ?)')
         const subject = 'Try Grok Bot free for 3 days'
         for (let id = 1; id <= matchCount; id++) {
-          insert.run(id, 'test@example.com', 'GrokBot', subject, '2026-09-17', 0)
+          insert.run(id, 'test@example.com', 'GrokBot', subject, '2026-09-17')
         }
         const protectedRows = [
-          ['test@example.com', 'GrokBot', subject, 1],
-          ['other@example.com', 'GrokBot', subject, 0],
-          ['test@example.com', 'Other', subject, 0],
-          ['test@example.com', 'GrokBot', 'Other subject', 0],
+          ['other@example.com', 'GrokBot', subject],
+          ['test@example.com', 'Other', subject],
+          ['test@example.com', 'GrokBot', 'Other subject'],
         ]
-        protectedRows.forEach(([recipient, sender, title, starred], index) => {
-          insert.run(matchCount + index + 1, recipient, sender, title, '2026-09-17', starred)
+        protectedRows.forEach(([recipient, sender, title], index) => {
+          insert.run(matchCount + index + 1, recipient, sender, title, '2026-09-17')
         })
         const env = sqliteEnv(db)
         const result = await executeCleanupRule(env, {
@@ -71,8 +70,8 @@ for (const field of ['sender', 'subject']) {
     test(`cleanup treats ${field} ${literal} literally`, async () => {
       const db = new DatabaseSync(':memory:')
       try {
-        db.exec('CREATE TABLE emails (id INTEGER PRIMARY KEY, sender TEXT, subject TEXT, received_at TEXT, is_starred INTEGER)')
-        const insert = db.prepare('INSERT INTO emails VALUES (?, ?, ?, ?, 0)')
+        db.exec('CREATE TABLE emails (id INTEGER PRIMARY KEY, sender TEXT, subject TEXT, received_at TEXT)')
+        const insert = db.prepare('INSERT INTO emails VALUES (?, ?, ?, ?)')
         insert.run(1, `a${literal}b`, `a${literal}b`, '2026-09-17')
         insert.run(2, 'axb', 'axb', '2026-09-17')
         const result = await executeCleanupRule(sqliteEnv(db), {
@@ -88,7 +87,7 @@ for (const field of ['sender', 'subject']) {
 test('cleanup counts only rows it actually deleted', async () => {
   const db = new DatabaseSync(':memory:')
   try {
-    db.exec("CREATE TABLE emails (id INTEGER PRIMARY KEY, subject TEXT, received_at TEXT, is_starred INTEGER); INSERT INTO emails VALUES (1, 'match', '2026-09-17', 0), (2, 'match', '2026-09-17', 0)")
+    db.exec("CREATE TABLE emails (id INTEGER PRIMARY KEY, subject TEXT, received_at TEXT); INSERT INTO emails VALUES (1, 'match', '2026-09-17'), (2, 'match', '2026-09-17')")
     const env = sqliteEnv(db, sql => {
       if (sql.startsWith('DELETE')) db.exec('DELETE FROM emails WHERE id = 1')
     })
@@ -98,19 +97,16 @@ test('cleanup counts only rows it actually deleted', async () => {
   } finally { db.close() }
 })
 
-for (const update of [updateMessageReadState, updateMessageStarState]) {
-  test(`${update.name} accepts 100 IDs within D1 limits`, async () => {
-    const db = new DatabaseSync(':memory:')
-    try {
-      db.exec('CREATE TABLE emails (id INTEGER PRIMARY KEY, is_read INTEGER DEFAULT 0, is_starred INTEGER DEFAULT 0)')
-      const ids = Array.from({ length: 100 }, (_, i) => i + 1)
-      ids.forEach(id => db.prepare('INSERT INTO emails (id) VALUES (?)').run(id))
-      const env = sqliteEnv(db)
-      for (const value of [true, false]) {
-        assert.equal((await update(env, ids, value)).meta.changes, 100)
-        const column = update === updateMessageReadState ? 'is_read' : 'is_starred'
-        assert.equal(db.prepare(`SELECT SUM(${column}) AS total FROM emails`).get().total, value ? 100 : 0)
-      }
-    } finally { db.close() }
-  })
-}
+test('updateMessageReadState accepts 100 IDs within D1 limits', async () => {
+  const db = new DatabaseSync(':memory:')
+  try {
+    db.exec('CREATE TABLE emails (id INTEGER PRIMARY KEY, is_read INTEGER DEFAULT 0)')
+    const ids = Array.from({ length: 100 }, (_, i) => i + 1)
+    ids.forEach(id => db.prepare('INSERT INTO emails (id) VALUES (?)').run(id))
+    const env = sqliteEnv(db)
+    for (const value of [true, false]) {
+      assert.equal((await updateMessageReadState(env, ids, value)).meta.changes, 100)
+      assert.equal(db.prepare(`SELECT SUM(is_read) AS total FROM emails`).get().total, value ? 100 : 0)
+    }
+  } finally { db.close() }
+})

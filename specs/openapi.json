@@ -31,7 +31,7 @@
     },
     {
       "name": "admin-mail",
-      "description": "内部消息列表、详情、删除、已读与星标接口，主要供管理控制台和内部脚本使用。",
+      "description": "内部消息列表、详情、删除、已读与标签接口，主要供管理控制台和内部脚本使用。",
       "x-title": "后台管理接口 · 邮件管理",
       "x-kicker": "Admin Mail Ops"
     },
@@ -395,9 +395,6 @@
           "is_read": {
             "type": "boolean"
           },
-          "is_starred": {
-            "type": "boolean"
-          },
           "original_sender": {
             "type": [
               "string",
@@ -411,6 +408,17 @@
               "null"
             ],
             "description": "原始收件人邮箱（Duck 别名），无法解析时为 null。"
+          },
+          "recipient_key": {
+            "type": "string",
+            "description": "管理端列表中的归一化收件地址键。"
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "管理邮件列表返回的收件地址标签 ID。"
           }
         },
         "required": [
@@ -421,7 +429,6 @@
           "preview",
           "received_at",
           "is_read",
-          "is_starred",
           "original_sender",
           "original_recipient"
         ]
@@ -488,9 +495,6 @@
           "is_read": {
             "type": "boolean"
           },
-          "is_starred": {
-            "type": "boolean"
-          },
           "preview": {
             "type": "string"
           },
@@ -543,7 +547,6 @@
           "subject",
           "received_at",
           "is_read",
-          "is_starred",
           "preview",
           "parse_status",
           "source_available",
@@ -614,7 +617,6 @@
                     "todayReceived": 8,
                     "last7DaysReceived": 31,
                     "unread": 4,
-                    "starred": 11,
                     "historyStartDay": "2026-03-01",
                     "dayBucketTimezone": "UTC",
                     "retentionDays": 3,
@@ -1105,7 +1107,7 @@
           "admin-governance"
         ],
         "summary": "预览规则命中数量",
-        "description": "基于未保存或已编辑的规则条件，返回当前会命中的候选邮件数量，默认自动排除星标邮件。",
+        "description": "基于未保存或已编辑的规则条件，返回当前会命中的候选邮件数量。",
         "operationId": "previewCleanupRule",
         "x-permission": "admin",
         "x-scope": "admin",
@@ -1803,7 +1805,7 @@
           "external-core"
         ],
         "summary": "消费下一封邮件",
-        "description": "按 address、sender_contains、original_sender、original_recipient 筛选下一封邮件，至少提供一个条件，多个条件取交集。READ_API_KEY 仅可使用 effect=none。标记已读和删除需要 CONSUME_API_KEY 或 ADMIN_API_KEY。include_source=true 仅管理员可用。",
+        "description": "按 from、to、address、sender_contains、original_sender、original_recipient 筛选下一封邮件，至少提供一个条件，多个条件取交集。READ_API_KEY 仅可使用 effect=none。标记已读和删除需要 CONSUME_API_KEY 或 ADMIN_API_KEY。include_source=true 仅管理员可用。",
         "security": [
           {
             "BearerAuth": []
@@ -1847,6 +1849,14 @@
                   "original_recipient": {
                     "type": "string",
                     "description": "精确匹配原始收件人邮箱（Duck 别名），与其他条件取交集。"
+                  },
+                  "from": {
+                    "type": "string",
+                    "description": "按阅读器显示的发件地址做字面包含匹配。"
+                  },
+                  "to": {
+                    "type": "string",
+                    "description": "精确匹配阅读器显示的收件地址。"
                   }
                 },
                 "anyOf": [
@@ -1868,6 +1878,16 @@
                   {
                     "required": [
                       "original_recipient"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "from"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "to"
                     ]
                   }
                 ]
@@ -1901,6 +1921,14 @@
                     "original_sender": "hello@example.test",
                     "original_recipient": "cleat-why-startle@duck.com",
                     "unread_only": false
+                  }
+                },
+                "reader_addresses": {
+                  "summary": "使用阅读器收发件地址查询",
+                  "value": {
+                    "from": "hello@example.test",
+                    "to": "alias@duck.com",
+                    "effect": "none"
                   }
                 }
               }
@@ -1946,7 +1974,6 @@
                         "subject": "qwen.ai active mail.",
                         "received_at": "2026-04-09T07:37:41.881Z",
                         "is_read": false,
-                        "is_starred": false,
                         "preview": "Activate your account ...",
                         "parse_status": "parsed",
                         "source_available": true,
@@ -2043,6 +2070,22 @@
             }
           },
           {
+            "name": "from",
+            "in": "query",
+            "description": "按收件箱显示的发件人做字面包含匹配。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "description": "精确匹配收件箱显示的收件人地址。",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "subject",
             "in": "query",
             "schema": {
@@ -2063,14 +2106,6 @@
               "type": "boolean"
             },
             "description": "传 `true` 时仅返回未读邮件。"
-          },
-          {
-            "name": "starred",
-            "in": "query",
-            "schema": {
-              "type": "boolean"
-            },
-            "description": "传 `true` 时仅返回已星标邮件。"
           },
           {
             "name": "start",
@@ -2127,6 +2162,44 @@
               "type": "string",
               "description": "精确匹配原始收件人邮箱（Duck 别名），与其他条件取交集。"
             }
+          },
+          {
+            "name": "after_id",
+            "in": "query",
+            "description": "检查比此 ID 更新且符合当前筛选的邮件。仅用于无 cursor 的请求。",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "include_total",
+            "in": "query",
+            "description": "续页传 0 跳过总数统计，响应不含 page_info.total_count。默认返回总数。",
+            "schema": {
+              "type": "integer",
+              "enum": [
+                0,
+                1
+              ],
+              "default": 1
+            }
+          },
+          {
+            "name": "tag_id",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            },
+            "description": "按标签 ID 筛选收件地址。"
+          },
+          {
+            "name": "recipient_domain",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "按显示的收件地址域名精确筛选。"
           }
         ],
         "responses": {
@@ -2155,58 +2228,84 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "ok": {
-                      "type": "boolean",
-                      "const": true
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "ok": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "messages": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/MessageSummary"
+                          }
+                        },
+                        "page_info": {
+                          "type": "object",
+                          "properties": {
+                            "count": {
+                              "type": "integer"
+                            },
+                            "total_count": {
+                              "type": "integer"
+                            },
+                            "has_more": {
+                              "type": "boolean"
+                            },
+                            "next_cursor": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "count",
+                            "has_more",
+                            "next_cursor"
+                          ]
+                        },
+                        "permissions": {
+                          "type": "object",
+                          "properties": {
+                            "admin": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "admin"
+                          ]
+                        },
+                        "latest_id": {
+                          "type": "integer",
+                          "description": "首屏查询开始时的全局最新邮件 ID，空库为 0。"
+                        }
+                      },
+                      "required": [
+                        "ok",
+                        "messages",
+                        "page_info",
+                        "permissions"
+                      ]
                     },
-                    "messages": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/MessageSummary"
+                    {
+                      "type": "object",
+                      "required": [
+                        "ok",
+                        "unchanged",
+                        "latest_id"
+                      ],
+                      "properties": {
+                        "ok": {
+                          "const": true
+                        },
+                        "unchanged": {
+                          "const": true
+                        },
+                        "latest_id": {
+                          "type": "integer"
+                        }
                       }
-                    },
-                    "page_info": {
-                      "type": "object",
-                      "properties": {
-                        "count": {
-                          "type": "integer"
-                        },
-                        "total_count": {
-                          "type": "integer"
-                        },
-                        "has_more": {
-                          "type": "boolean"
-                        },
-                        "next_cursor": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "count",
-                        "total_count",
-                        "has_more",
-                        "next_cursor"
-                      ]
-                    },
-                    "permissions": {
-                      "type": "object",
-                      "properties": {
-                        "admin": {
-                          "type": "boolean"
-                        }
-                      },
-                      "required": [
-                        "admin"
-                      ]
                     }
-                  },
-                  "required": [
-                    "ok",
-                    "messages",
-                    "page_info",
-                    "permissions"
                   ]
                 }
               }
@@ -2529,16 +2628,146 @@
         "x-permission": "admin"
       }
     },
-    "/api/admin/messages/star": {
+    "/api/admin/tags": {
+      "get": {
+        "tags": [
+          "admin-mail"
+        ],
+        "summary": "读取标签与关联收件地址数",
+        "description": "需要读取或管理员密钥。",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "tags": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name",
+                          "recipient_count"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "recipient_count": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少或无效密钥"
+          },
+          "403": {
+            "description": "权限不足"
+          }
+        }
+      }
+    },
+    "/api/admin/messages/domains": {
+      "get": {
+        "tags": [
+          "admin-mail"
+        ],
+        "summary": "读取已收邮件的收件域名",
+        "description": "需要读取或管理员密钥。",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "domains": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少或无效密钥"
+          },
+          "403": {
+            "description": "权限不足"
+          }
+        }
+      }
+    },
+    "/api/admin/tags/{tag_id}": {
       "put": {
         "tags": [
           "admin-mail"
         ],
-        "summary": "批量修改星标状态",
+        "summary": "重命名标签",
         "description": "需要管理员密钥。",
-        "security": [
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少或无效密钥"
+          },
+          "403": {
+            "description": "权限不足"
+          },
+          "400": {
+            "description": "标签名称无效"
+          },
+          "404": {
+            "description": "标签或收件地址不存在"
+          },
+          "409": {
+            "description": "标签名称已存在"
+          }
+        },
+        "parameters": [
           {
-            "BearerAuth": []
+            "name": "tag_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
           }
         ],
         "requestBody": {
@@ -2547,61 +2776,207 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "properties": {
-                  "ids": {
-                    "type": "array",
-                    "items": {
-                      "type": "integer"
-                    }
-                  },
-                  "starred": {
-                    "type": "boolean"
-                  }
-                },
                 "required": [
-                  "ids",
-                  "starred"
-                ]
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                }
               }
             }
           }
-        },
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin-mail"
+        ],
+        "summary": "删除标签及其全部地址关联",
+        "description": "需要管理员密钥。",
         "responses": {
           "200": {
-            "description": "更新成功",
+            "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "properties": {
                     "ok": {
-                      "type": "boolean",
-                      "const": true
-                    },
-                    "updated": {
-                      "type": "integer"
+                      "type": "boolean"
                     }
-                  },
-                  "required": [
-                    "ok",
-                    "updated"
-                  ]
+                  }
                 }
               }
             }
           },
+          "401": {
+            "description": "缺少或无效密钥"
+          },
           "403": {
-            "description": "当前密钥没有管理员权限",
+            "description": "权限不足"
+          }
+        },
+        "parameters": [
+          {
+            "name": "tag_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      }
+    },
+    "/api/admin/messages/{id}/tags": {
+      "post": {
+        "tags": [
+          "admin-mail"
+        ],
+        "summary": "按邮件收件地址添加标签",
+        "description": "需要管理员密钥。",
+        "responses": {
+          "200": {
+            "description": "成功",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "recipient_key": {
+                      "type": "string",
+                      "description": "标签绑定的规范化收件地址。"
+                    },
+                    "tag_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      },
+                      "description": "更新后该地址的全部标签 ID。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少或无效密钥"
+          },
+          "403": {
+            "description": "权限不足"
+          },
+          "400": {
+            "description": "标签名称无效"
+          },
+          "404": {
+            "description": "邮件或收件地址不存在"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
                 }
               }
             }
           }
+        }
+      }
+    },
+    "/api/admin/messages/{id}/tags/{tag_id}": {
+      "delete": {
+        "tags": [
+          "admin-mail"
+        ],
+        "summary": "移除邮件收件地址的标签关联",
+        "description": "需要管理员密钥。",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "recipient_key": {
+                      "type": "string",
+                      "description": "标签绑定的规范化收件地址。"
+                    },
+                    "tag_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      },
+                      "description": "更新后该地址的全部标签 ID。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少或无效密钥"
+          },
+          "403": {
+            "description": "权限不足"
+          },
+          "404": {
+            "description": "邮件或收件地址不存在"
+          }
         },
-        "x-permission": "admin"
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "tag_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
       }
     }
   }

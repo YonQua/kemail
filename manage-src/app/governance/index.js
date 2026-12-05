@@ -653,7 +653,7 @@ export function createGovernanceState() {
       if (this.governanceRuleActionId) return
       const target = this.findCleanupRuleById(rule?.id || 0) || rule
       if (!target) return
-      if (!confirm(`确定立即执行规则“${target.name}”吗？会删除命中的非星标邮件。`)) return
+      if (!confirm(`确定立即执行规则“${target.name}”吗？会删除命中的邮件。`)) return
 
       this.setGovernanceRuleAction(target.id, 'run')
       try {
@@ -691,7 +691,7 @@ export function createGovernanceState() {
         this.showError('当前没有启用中的清理规则')
         return
       }
-      if (!confirm('确定立即执行全部启用规则吗？会删除命中的非星标邮件。')) return
+      if (!confirm('确定立即执行全部启用规则吗？会删除命中的邮件。')) return
 
       this.governanceRulesRunning = true
       try {
@@ -777,9 +777,9 @@ export function createGovernanceState() {
       if (this.governancePreviewLoading) return '正在计算命中数量...'
       if (this.governancePreviewError) return `预览失败: ${this.governancePreviewError}`
       if (this.governancePreviewRequested) {
-        return `预计命中 ${Number(this.governancePreviewMatchCount || 0)} 封非星标邮件`
+        return `预计命中 ${Number(this.governancePreviewMatchCount || 0)} 封邮件`
       }
-      return '保存前可先预览当前条件会命中多少封非星标邮件。'
+      return '保存前可先预览当前条件会命中多少封邮件。'
     },
 
     get governanceRetentionStatusChipLabel() {
@@ -874,7 +874,7 @@ export function createGovernanceState() {
     },
 
     get governanceModalSubtitleLabel() {
-      return '匹配条件按 AND 组合，系统自动跳过星标邮件。保存前可先预览命中数量。'
+      return '匹配条件按 AND 组合。保存前可先预览命中数量。'
     },
 
   }

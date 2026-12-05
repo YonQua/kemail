@@ -20,9 +20,8 @@ function normalizeBatchSize(value) {
   return Math.min(parsed, 1000)
 }
 
-function buildCleanupRuleWhere(rule) {
-  const normalizedRule = normalizeCleanupRuleInput(rule)
-  const conditions = ['is_starred = 0']
+function buildCleanupRuleWhere(normalizedRule) {
+  const conditions = []
   const params = []
 
   if (normalizedRule.recipient) {
@@ -41,8 +40,7 @@ function buildCleanupRuleWhere(rule) {
   }
 
   return {
-    rule: normalizedRule,
-    whereClause: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '',
+    whereClause: conditions.length ? `WHERE ${conditions.join(' AND ')}` : 'WHERE 0',
     params,
   }
 }
@@ -66,10 +64,11 @@ async function listEmailIdsByWhereClause(env, whereClause, params, limit) {
 }
 
 export async function countCleanupRuleMatches(env, rule) {
-  const { rule: normalizedRule, whereClause, params } = buildCleanupRuleWhere(rule)
+  const normalizedRule = normalizeCleanupRuleInput(rule)
   if (!hasCleanupRuleMatcher(normalizedRule)) {
     return 0
   }
+  const { whereClause, params } = buildCleanupRuleWhere(normalizedRule)
   return countEmailsByWhereClause(env, whereClause, params)
 }
 

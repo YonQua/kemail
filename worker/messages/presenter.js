@@ -40,7 +40,7 @@ export function formatMessageSummary(row) {
     preview: normalizeText(row.preview_text),
     received_at: row.received_at || '',
     is_read: normalizeBooleanFlag(row.is_read),
-    is_starred: normalizeBooleanFlag(row.is_starred),
+    ...(row.tag_ids === undefined ? {} : { recipient_key: row.recipient_key, tag_ids: parseStoredJson(row.tag_ids, []) }),
   }
 }
 
