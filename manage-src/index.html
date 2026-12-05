@@ -614,15 +614,15 @@
 
                 <div class="list-controls">
                     <div class="search-bar">
-                        <input type="text" :value="mailQueryDraft.address" placeholder="收件人地址"
+                        <input type="text" :value="mailQueryDraft.address" placeholder="实际投递地址"
                             @input="updateSearchAddress" @keyup.enter="applyMailFilters" />
                         <input type="text" :value="mailQueryDraft.query" placeholder="关键词：主题、发件人、收件人"
                             @input="updateFilterKeyword" @keyup.enter="applyMailFilters" />
                     </div>
-                    <template x-if="mailQueryApplied.sender">
+                    <template x-for="filter in appliedAddressFilters" :key="filter.field">
                         <div class="sender-filter">
-                            <span>发件人包含：<span x-text="mailQueryApplied.sender"></span></span>
-                            <button type="button" class="btn btn-secondary" @click="clearSenderFilter">清除</button>
+                            <span><span x-text="filter.label"></span>：<span x-text="filter.address"></span></span>
+                            <button type="button" class="btn btn-secondary" :data-field="filter.field" @click="clearAddressFilter">清除</button>
                         </div>
                     </template>
                     <div class="list-controls-row">
@@ -767,18 +767,18 @@
                                 <div class="mail-meta-grid">
                                     <div class="meta-row">
                                         <span class="meta-label">发件人</span>
-                                        <strong class="meta-value" :title="activeMailDetail.sender" x-text="activeMailDetail.sender"></strong>
+                                        <strong class="meta-value" :title="activeMailDetail.sender_meta.title" x-text="activeMailDetail.sender_meta.value"></strong>
                                         <span class="meta-actions">
-                                            <button type="button" class="btn btn-secondary" :data-address="detailSenderAddress" @click="copyMailAddress" aria-label="复制发件人地址">复制</button>
-                                            <button type="button" class="btn btn-secondary" :data-address="detailSenderAddress" data-field="sender" @click="filterMailAddress" aria-label="按发件人筛选">筛选</button>
+                                            <button type="button" class="btn btn-secondary" :data-address="activeMailDetail.sender_meta.address" @click="copyMailAddress" aria-label="复制发件人地址">复制</button>
+                                            <button type="button" class="btn btn-secondary" :data-address="activeMailDetail.sender_meta.address" :data-field="activeMailDetail.sender_meta.filterField" @click="filterMailAddress">筛选</button>
                                         </span>
                                     </div>
                                     <div class="meta-row">
                                         <span class="meta-label">收件人</span>
-                                        <span class="meta-value" :title="activeMailDetail.recipient" x-text="activeMailDetail.recipient"></span>
+                                        <span class="meta-value" :title="activeMailDetail.recipient_meta.title" x-text="activeMailDetail.recipient_meta.value"></span>
                                         <span class="meta-actions">
-                                            <button type="button" class="btn btn-secondary" :data-address="activeMailDetail.recipient" @click="copyMailAddress" aria-label="复制收件人地址">复制</button>
-                                            <button type="button" class="btn btn-secondary" :data-address="activeMailDetail.recipient" data-field="address" @click="filterMailAddress" aria-label="按收件人筛选">筛选</button>
+                                            <button type="button" class="btn btn-secondary" :data-address="activeMailDetail.recipient_meta.address" @click="copyMailAddress" aria-label="复制收件人地址">复制</button>
+                                            <button type="button" class="btn btn-secondary" :data-address="activeMailDetail.recipient_meta.address" :data-field="activeMailDetail.recipient_meta.filterField" @click="filterMailAddress">筛选</button>
                                         </span>
                                     </div>
                                     <div class="meta-row">

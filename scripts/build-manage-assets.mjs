@@ -77,8 +77,9 @@ function removeGeneratedFile(filename) {
   fs.rmSync(path.join(publicDir, filename), { force: true })
 }
 
-function buildHashedAsset(sourcePath, baseName, ext) {
-  const source = readFile(sourcePath)
+function buildHashedAsset(sourcePath, baseName, ext, { stripSourceMap = false } = {}) {
+  const fileContent = readFile(sourcePath)
+  const source = stripSourceMap ? fileContent.replace(/\r?\n\/\/# sourceMappingURL=[^\r\n]+\s*$/, '\n') : fileContent
   const hash = hashContent(source)
   const filename = `${baseName}.${hash}.${ext}`
   return { source, filename, publicPath: `/assets/${filename}`, baseName, ext }
@@ -446,7 +447,8 @@ function buildManageAssets() {
   const chartAsset = buildHashedAsset(
     path.join(sourceVendorDir, 'chart.umd.min.js'),
     'vendor-chart',
-    'js'
+    'js',
+    { stripSourceMap: true }
   )
   const alpineAsset = buildHashedAsset(
     path.join(sourceVendorDir, 'alpine.cdn.min.js'),

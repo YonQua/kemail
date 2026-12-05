@@ -33,6 +33,8 @@ export function formatMessageSummary(row) {
   return {
     id: Number(row.id || 0),
     recipient: normalizeAddress(row.recipient),
+    original_sender: row.original_sender ?? null,
+    original_recipient: row.original_recipient ?? null,
     sender: normalizeText(row.sender) || 'Unknown',
     subject: normalizeText(row.subject) || 'No Subject',
     preview: normalizeText(row.preview_text),

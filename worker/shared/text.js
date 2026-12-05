@@ -165,3 +165,8 @@ export function normalizeHeaders(headers) {
 
   return []
 }
+
+export function normalizeOriginalAddress(value) {
+  const address = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  return address.length <= 320 && !/[:;()\[\]"\\]/.test(address) && /^[^\s<>,@\x00-\x1f\x7f]+@[^\s<>,@\x00-\x1f\x7f]+$/.test(address) ? address : ''
+}

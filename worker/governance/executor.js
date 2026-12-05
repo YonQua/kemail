@@ -1,5 +1,6 @@
 import { AUTO_CLEAN_DAYS, DAY_IN_MS, DEFAULT_CLEANUP_RULE_DELETE_BATCH_SIZE } from '../shared/constants.js'
-import { MESSAGE_TABLE, deleteMessagesBefore, deleteMessagesByIds, escapeSqlLike } from '../messages/store.js'
+import { messageContains } from '../messages/query.js'
+import { MESSAGE_TABLE, deleteMessagesBefore, deleteMessagesByIds } from '../messages/store.js'
 import {
   GovernanceTablesMissingError,
   hasCleanupRuleMatcher,
@@ -30,13 +31,13 @@ function buildCleanupRuleWhere(rule) {
   }
 
   if (normalizedRule.sender_contains) {
-    conditions.push(`sender LIKE ? ESCAPE '\\'`)
-    params.push(`%${escapeSqlLike(normalizedRule.sender_contains)}%`)
+    conditions.push(messageContains('sender'))
+    params.push(normalizedRule.sender_contains)
   }
 
   if (normalizedRule.subject_contains) {
-    conditions.push(`subject LIKE ? ESCAPE '\\'`)
-    params.push(`%${escapeSqlLike(normalizedRule.subject_contains)}%`)
+    conditions.push(messageContains('subject'))
+    params.push(normalizedRule.subject_contains)
   }
 
   return {

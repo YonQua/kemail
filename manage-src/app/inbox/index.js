@@ -18,10 +18,19 @@ const MAIL_PAGE_SIZE = 50
 const MAIL_READ_BATCH_DELAY_MS = 150
 const MAIL_READ_INTERVAL_MS = 1100
 const MAIL_MUTATION_BATCH_SIZE = 100
+const ADDRESS_FILTER_LABELS = {
+  original_sender: '原始发件人',
+  original_recipient: '原始收件人',
+  sender: '发件人包含',
+}
+const ADDRESS_QUERY_FIELDS = ['address', ...Object.keys(ADDRESS_FILTER_LABELS)]
+
 function createDefaultMailQuery() {
   return {
     address: '',
     sender: '',
+    original_sender: '',
+    original_recipient: '',
     query: '',
     sort: 'desc',
     unread: false,
@@ -33,6 +42,8 @@ function normalizeMailQuery(query = {}) {
   return {
     address: String(query?.address || '').trim(),
     sender: String(query?.sender || '').trim(),
+    original_sender: String(query?.original_sender || '').trim(),
+    original_recipient: String(query?.original_recipient || '').trim(),
     query: String(query?.query || '').trim(),
     sort: query?.sort === 'asc' ? 'asc' : 'desc',
     unread: query?.unread === true,
@@ -57,6 +68,20 @@ function findAdjacentMail(mails, activeMail, direction, sort) {
     if (compareMailOrder(mails[index], activeMail, sort) < 0) return mails[index]
   }
   return null
+}
+
+function extractMailAddress(value) {
+  const text = String(value || '').trim()
+  return text.match(/<([^<>]+)>/)?.[1]?.trim() || text
+}
+
+function buildReaderAddress(value, address, original, field, originalField, addressLabel) {
+  return {
+    value: original || value,
+    title: original && original !== address ? `${original}\n${addressLabel}：${address}` : value,
+    address: original || address,
+    filterField: original ? originalField : field,
+  }
 }
 
 function getSafeHtmlDocument(htmlStr) {
@@ -224,10 +249,9 @@ export function createInboxState() {
       const query = this.mailQueryApplied
       const params = new URLSearchParams()
       params.set('limit', String(options.limit || MAIL_PAGE_SIZE))
-      if (query.address) {
-        params.set('address', query.address)
+      for (const field of ADDRESS_QUERY_FIELDS) {
+        if (query[field]) params.set(field, query[field])
       }
-      if (query.sender) params.set('sender', query.sender)
       if (query.query) {
         params.set('q', query.query)
       }
@@ -349,9 +373,16 @@ export function createInboxState() {
       }
     },
 
+    get appliedAddressFilters() {
+      return Object.entries(ADDRESS_FILTER_LABELS)
+        .filter(([field]) => this.mailQueryApplied[field])
+        .map(([field, label]) => ({ field, label, address: this.mailQueryApplied[field] }))
+    },
+
     get hasAppliedMailFilters() {
       const query = this.mailQueryApplied
-      return Boolean(query.address || query.sender || query.query || query.unread || query.starred)
+      return ADDRESS_QUERY_FIELDS.some((field) => Boolean(query[field])) ||
+        Boolean(query.query || query.unread || query.starred)
     },
 
     toggleUnreadFilter() {
@@ -456,7 +487,7 @@ export function createInboxState() {
     },
 
     decorateMailSummary(mail) {
-      const senderName = this.extractName(mail.sender)
+      const senderName = mail.original_sender || this.extractName(mail.sender)
       const initial = senderName && senderName !== '-' ? senderName.charAt(0).toUpperCase() : '?'
       return {
         ...mail,
@@ -486,6 +517,12 @@ export function createInboxState() {
       return {
         ...detail,
         attachments,
+        sender_meta: buildReaderAddress(
+          detail?.sender, extractMailAddress(detail?.sender), detail?.original_sender, 'sender', 'original_sender', '转发地址'
+        ),
+        recipient_meta: buildReaderAddress(
+          detail?.recipient, detail?.recipient, detail?.original_recipient, 'address', 'original_recipient', '投递地址'
+        ),
         subject_label: detail?.subject || '无主题',
         received_full_label: this.formatDateFull(detail?.received_at),
         content_text_label: compactBodyTextValue(detail?.content?.text),
@@ -606,11 +643,6 @@ export function createInboxState() {
       await this.openMail(mail)
     },
 
-    get detailSenderAddress() {
-      const sender = String(this.activeMailDetail?.sender || '').trim()
-      return sender.match(/<([^<>]+)>/)?.[1]?.trim() || sender
-    },
-
     async copyMailAddress(event) {
       const value = event.currentTarget.dataset.address
       if (!value) return
@@ -624,7 +656,12 @@ export function createInboxState() {
 
     async filterMailAddress(event) {
       const { field, address } = event.currentTarget.dataset
-      if (!address || !['address', 'sender'].includes(field)) return
+      if (!address || !ADDRESS_QUERY_FIELDS.includes(field)) return
+      if (field === 'original_sender' || field === 'original_recipient') {
+        const { original_sender, original_recipient } = this.mailQueryApplied
+        await this.resetMailFilters({ original_sender, original_recipient, [field]: address })
+        return
+      }
       await this.resetMailFilters({ [field]: address })
     },
 
@@ -633,8 +670,10 @@ export function createInboxState() {
       await this.applyMailFilters()
     },
 
-    async clearSenderFilter() {
-      this.mailQueryDraft = { ...this.mailQueryApplied, sender: '' }
+    async clearAddressFilter(event) {
+      const { field } = event.currentTarget.dataset
+      if (!Object.hasOwn(ADDRESS_FILTER_LABELS, field)) return
+      this.mailQueryDraft = { ...this.mailQueryApplied, [field]: '' }
       await this.applyMailFilters()
     },
 

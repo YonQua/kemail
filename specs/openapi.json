@@ -397,6 +397,20 @@
           },
           "is_starred": {
             "type": "boolean"
+          },
+          "original_sender": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "原始发件人邮箱，无法解析时为 null。"
+          },
+          "original_recipient": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "原始收件人邮箱（Duck 别名），无法解析时为 null。"
           }
         },
         "required": [
@@ -407,7 +421,9 @@
           "preview",
           "received_at",
           "is_read",
-          "is_starred"
+          "is_starred",
+          "original_sender",
+          "original_recipient"
         ]
       },
       "MessageContent": {
@@ -504,6 +520,20 @@
             "items": {
               "$ref": "#/components/schemas/AttachmentItem"
             }
+          },
+          "original_sender": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "原始发件人邮箱，无法解析时为 null。"
+          },
+          "original_recipient": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "原始收件人邮箱（Duck 别名），无法解析时为 null。"
           }
         },
         "required": [
@@ -521,7 +551,9 @@
           "content",
           "artifacts",
           "headers",
-          "attachments"
+          "attachments",
+          "original_sender",
+          "original_recipient"
         ]
       }
     }
@@ -1771,7 +1803,7 @@
           "external-core"
         ],
         "summary": "消费下一封邮件",
-        "description": "按 address、sender_contains 或两者共同筛选下一封邮件，并可通过 effect 控制是否顺便标记已读或删除。address 与 sender_contains 至少提供一个。READ_API_KEY 仅可使用 effect=none。标记已读和删除需要 CONSUME_API_KEY 或 ADMIN_API_KEY。include_source=true 仅管理员可用。",
+        "description": "按 address、sender_contains、original_sender、original_recipient 筛选下一封邮件，至少提供一个条件，多个条件取交集。READ_API_KEY 仅可使用 effect=none。标记已读和删除需要 CONSUME_API_KEY 或 ADMIN_API_KEY。include_source=true 仅管理员可用。",
         "security": [
           {
             "BearerAuth": []
@@ -1807,6 +1839,14 @@
                   "include_source": {
                     "type": "boolean",
                     "default": false
+                  },
+                  "original_sender": {
+                    "type": "string",
+                    "description": "精确匹配原始发件人邮箱，与其他条件取交集。"
+                  },
+                  "original_recipient": {
+                    "type": "string",
+                    "description": "精确匹配原始收件人邮箱（Duck 别名），与其他条件取交集。"
                   }
                 },
                 "anyOf": [
@@ -1818,6 +1858,16 @@
                   {
                     "required": [
                       "sender_contains"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "original_sender"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "original_recipient"
                     ]
                   }
                 ]
@@ -1843,6 +1893,14 @@
                     "address": "inbox@example.test",
                     "effect": "delete",
                     "include_source": false
+                  }
+                },
+                "original_addresses": {
+                  "summary": "按原始收发件人预览",
+                  "value": {
+                    "original_sender": "hello@example.test",
+                    "original_recipient": "cleat-why-startle@duck.com",
+                    "unread_only": false
                   }
                 }
               }
@@ -1963,7 +2021,7 @@
           "admin-mail"
         ],
         "summary": "列出内部消息摘要",
-        "description": "供管理控制台使用的内部消息摘要列表。支持按 recipient、sender、subject、时间范围和排序查询。",
+        "description": "供管理控制台使用的内部消息摘要列表。address 匹配实际投递地址。关键词 q 搜索主题及原始、转发和投递地址。",
         "security": [
           {
             "BearerAuth": []
@@ -2053,6 +2111,22 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "original_sender",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "description": "精确匹配原始发件人邮箱，与其他条件取交集。"
+            }
+          },
+          {
+            "name": "original_recipient",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "description": "精确匹配原始收件人邮箱（Duck 别名），与其他条件取交集。"
+            }
           }
         ],
         "responses": {
@@ -2134,6 +2208,16 @@
                     "page_info",
                     "permissions"
                   ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "无效的筛选参数",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }

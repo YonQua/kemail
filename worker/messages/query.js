@@ -40,7 +40,18 @@ export function parseDateParam(rawValue) {
   return date.toISOString()
 }
 
-function buildMessageFilterConditions(options) {
+// D1 caps LIKE patterns at 50 bytes. Columns are supplied by the query builders.
+export function messageContains(column) {
+  return `instr(lower(${column}), lower(?)) > 0`
+}
+
+export const ORIGINAL_ADDRESS_FILTERS = ['original_sender', 'original_recipient']
+
+export function hasMessageAddressFilter(filters) {
+  return Boolean(filters.address || filters.sender || ORIGINAL_ADDRESS_FILTERS.some((field) => filters[field]))
+}
+
+export function buildMessageFilterConditions(options) {
   const { address, sender, subject, query, start, end, unread, starred } = options
   const conditions = []
   const params = []
@@ -50,20 +61,27 @@ function buildMessageFilterConditions(options) {
     params.push(address)
   }
 
+  for (const field of ORIGINAL_ADDRESS_FILTERS) {
+    if (options[field]) {
+      conditions.push(`${field} = ?`)
+      params.push(options[field])
+    }
+  }
+
   if (sender) {
-    conditions.push('sender LIKE ?')
-    params.push(`%${sender}%`)
+    conditions.push(messageContains('sender'))
+    params.push(sender)
   }
 
   if (subject) {
-    conditions.push('subject LIKE ?')
-    params.push(`%${subject}%`)
+    conditions.push(messageContains('subject'))
+    params.push(subject)
   }
 
   if (query) {
-    conditions.push('(sender LIKE ? OR subject LIKE ? OR recipient LIKE ?)')
-    const likeValue = `%${query}%`
-    params.push(likeValue, likeValue, likeValue)
+    const keywordConditions = ['sender', 'subject', 'recipient', ...ORIGINAL_ADDRESS_FILTERS].map(messageContains)
+    conditions.push(`(${keywordConditions.join(' OR ')})`)
+    params.push(...keywordConditions.map(() => query))
   }
 
   if (unread) {

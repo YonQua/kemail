@@ -80,6 +80,8 @@ CREATE TABLE emails (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   recipient TEXT NOT NULL,
   sender TEXT NOT NULL DEFAULT '',
+  original_sender TEXT,
+  original_recipient TEXT,
   subject TEXT NOT NULL DEFAULT '',
   preview_text TEXT NOT NULL DEFAULT '',
   text_body TEXT NOT NULL DEFAULT '',
@@ -98,6 +100,11 @@ CREATE TABLE emails (
 
 CREATE INDEX idx_recipient ON emails (recipient);
 CREATE INDEX idx_recipient_received_at ON emails (recipient, received_at DESC, id DESC);
+
+CREATE INDEX IF NOT EXISTS idx_original_sender_received_at
+ON emails (original_sender, received_at DESC, id DESC) WHERE original_sender IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_original_recipient_received_at
+ON emails (original_recipient, received_at DESC, id DESC) WHERE original_recipient IS NOT NULL;
 CREATE INDEX idx_received_at ON emails (received_at);
 CREATE INDEX idx_is_read ON emails (is_read);
 CREATE INDEX idx_is_starred ON emails (is_starred);
@@ -166,28 +173,12 @@ CREATE TABLE mail_cleanup_rules (
 如果当前实例需要补齐索引或治理表，可补跑以下 SQL：
 
 ```sql
-CREATE TABLE IF NOT EXISTS emails (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  recipient TEXT NOT NULL,
-  sender TEXT NOT NULL DEFAULT '',
-  subject TEXT NOT NULL DEFAULT '',
-  preview_text TEXT NOT NULL DEFAULT '',
-  text_body TEXT NOT NULL DEFAULT '',
-  html_body TEXT NOT NULL DEFAULT '',
-  raw_source TEXT NOT NULL DEFAULT '',
-  headers_json TEXT NOT NULL DEFAULT '[]',
-  attachments_json TEXT NOT NULL DEFAULT '[]',
-  artifacts_json TEXT NOT NULL DEFAULT '{"codes":[],"links":[]}',
-  source_available INTEGER NOT NULL DEFAULT 0,
-  source_truncated INTEGER NOT NULL DEFAULT 0,
-  parse_status TEXT NOT NULL DEFAULT 'parsed',
-  received_at TEXT NOT NULL,
-  is_read INTEGER NOT NULL DEFAULT 0,
-  is_starred INTEGER NOT NULL DEFAULT 0
-);
-
 CREATE INDEX IF NOT EXISTS idx_recipient_received_at
 ON emails (recipient, received_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_original_sender_received_at
+ON emails (original_sender, received_at DESC, id DESC) WHERE original_sender IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_original_recipient_received_at
+ON emails (original_recipient, received_at DESC, id DESC) WHERE original_recipient IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS mail_governance_settings (
   id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -231,6 +222,11 @@ CREATE TABLE IF NOT EXISTS mail_cleanup_rules (
   updated_at TEXT NOT NULL
 );
 ```
+
+#### Duck 原始地址筛选
+
+API 用 `original_sender`、`original_recipient` 精确筛选邮件头中的原始地址。
+`address` 仍匹配实际投递地址，`sender_contains` 仍在记录的发件地址中查找。
 
 ### 4. 配置 Secrets
 

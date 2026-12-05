@@ -18,14 +18,28 @@ import {
 import { jsonResponse } from '../http/response.js'
 import {
   buildMessagePageCursor,
+  hasMessageAddressFilter,
+  ORIGINAL_ADDRESS_FILTERS,
   normalizeIdList,
   parseMessageCursor,
   parseDateParam,
   parseMessageLimit,
   parseSortOrder,
 } from './query.js'
-import { normalizeAddress, normalizeText } from '../shared/text.js'
+import { normalizeAddress, normalizeOriginalAddress, normalizeText } from '../shared/text.js'
 import { logError } from '../shared/logging.js'
+
+function parseOriginalFilters(get) {
+  const filters = {}
+  for (const field of ORIGINAL_ADDRESS_FILTERS) {
+    const value = get(field)
+    if (value === undefined) continue
+    const address = normalizeOriginalAddress(value)
+    if (!address) return { errorResponse: jsonResponse({ ok: false, error: `Invalid ${field}` }, 400) }
+    filters[field] = address
+  }
+  return { filters }
+}
 
 const MESSAGE_NEXT_EFFECTS = new Set(['none', 'mark_read', 'delete'])
 
@@ -71,10 +85,13 @@ async function parseMessagesNextPayload(request, path) {
 
   const address = normalizeAddress(payload?.address)
   const senderContains = normalizeText(payload?.sender_contains)
-  if (!address && !senderContains) {
+  const originals = parseOriginalFilters((field) => payload[field])
+  if (originals.errorResponse) return originals
+  const filters = { address, sender: senderContains, ...originals.filters }
+  if (!hasMessageAddressFilter(filters)) {
     return {
       errorResponse: jsonResponse(
-        { ok: false, error: 'Missing selector: address or sender_contains required' },
+        { ok: false, error: 'Missing selector: address, sender_contains, original_sender or original_recipient required' },
         400
       ),
     }
@@ -96,9 +113,7 @@ async function parseMessagesNextPayload(request, path) {
   }
 
   return {
-    address,
-    senderContains,
-    unreadOnly,
+    filters: { ...filters, unread: unreadOnly },
     includeSource,
     effect,
     errorResponse: null,
@@ -107,7 +122,7 @@ async function parseMessagesNextPayload(request, path) {
 
 export async function handleMessagesNextRequest({ request, env, url, role }) {
   const path = url.pathname
-  const { address, senderContains, unreadOnly, includeSource, effect, errorResponse } =
+  const { filters, includeSource, effect, errorResponse } =
     await parseMessagesNextPayload(request, path)
   if (errorResponse) return errorResponse
 
@@ -118,9 +133,7 @@ export async function handleMessagesNextRequest({ request, env, url, role }) {
 
   try {
     const row = await consumeLatestMessageRow(env, {
-      recipient: address,
-      senderContains,
-      unreadOnly,
+      filters,
       effect,
       includeSource,
     })
@@ -142,9 +155,9 @@ export async function handleMessagesNextRequest({ request, env, url, role }) {
     }
     logError('Message next failed', error, {
       path,
-      address,
-      senderContains,
-      unreadOnly,
+      address: filters.address,
+      senderContains: filters.sender,
+      unreadOnly: filters.unread,
       includeSource,
       effect,
     })
@@ -154,6 +167,8 @@ export async function handleMessagesNextRequest({ request, env, url, role }) {
 
 export async function handleAdminMessageListRequest({ env, url, role }) {
   const path = url.pathname
+  const originals = parseOriginalFilters((field) => url.searchParams.get(field) ?? undefined)
+  if (originals.errorResponse) return originals.errorResponse
   const address = normalizeAddress(url.searchParams.get('address'))
   const sender = normalizeText(url.searchParams.get('sender'))
   const subject = normalizeText(url.searchParams.get('subject'))
@@ -173,7 +188,7 @@ export async function handleAdminMessageListRequest({ env, url, role }) {
   const pageSize = parseMessageLimit(url.searchParams.get('limit'))
 
   try {
-    const filters = { address, sender, subject, query, unread, starred, start, end }
+    const filters = { address, ...originals.filters, sender, subject, query, unread, starred, start, end }
     const [out, totalRow] = await readMessagePage(env, filters, {
       cursor,
       sortOrder,

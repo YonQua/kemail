@@ -1,3 +1,4 @@
+import { resolveOriginalMailAddresses } from './forwarding.js'
 import { invalidateAnalysisMemoryCache } from '../analysis/cache.js'
 import {
   MAX_PARSE_EMAIL_BYTES,
@@ -83,7 +84,10 @@ export async function receiveMail(message, env) {
       }
     }
 
-    await insertMessage(env, storedMessage)
+    await insertMessage(env, {
+      ...storedMessage,
+      ...resolveOriginalMailAddresses(message.headers, storedMessage.sender),
+    })
     await incrementReceivedMetrics(env, {
       receivedAt,
       sender: storedMessage.sender,

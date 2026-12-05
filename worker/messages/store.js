@@ -1,46 +1,16 @@
-import { buildMessageCountQuery, buildMessageListQuery, MESSAGE_TABLE } from './query.js'
+import { buildMessageCountQuery, buildMessageListQuery, buildMessageFilterConditions, hasMessageAddressFilter, MESSAGE_TABLE } from './query.js'
 
 export { MESSAGE_TABLE }
 
 export const MESSAGE_SUMMARY_FIELDS =
-  'id, recipient, sender, subject, preview_text, received_at, is_read, is_starred'
+  'id, recipient, sender, original_sender, original_recipient, subject, preview_text, received_at, is_read, is_starred'
 export const MESSAGE_DETAIL_FIELDS =
-  'id, recipient, sender, subject, preview_text, text_body, html_body, raw_source, headers_json, attachments_json, artifacts_json, source_available, source_truncated, parse_status, received_at, is_read, is_starred'
+  'id, recipient, sender, original_sender, original_recipient, subject, preview_text, text_body, html_body, raw_source, headers_json, attachments_json, artifacts_json, source_available, source_truncated, parse_status, received_at, is_read, is_starred'
 // Keep the schema check for raw_source while excluding its value from the D1 result.
 const MESSAGE_DETAIL_FIELDS_WITHOUT_SOURCE = MESSAGE_DETAIL_FIELDS.replace(
   'raw_source',
   "CASE WHEN 0 THEN raw_source ELSE '' END AS raw_source"
 )
-
-export function escapeSqlLike(value) {
-  return String(value || '').replace(/[\\%_]/g, '\\$&')
-}
-
-function buildNextMessageSelector({ recipient, senderContains, unreadOnly }) {
-  const conditions = []
-  const params = []
-
-  if (recipient) {
-    conditions.push('recipient = ?')
-    params.push(recipient)
-  }
-
-  if (senderContains) {
-    conditions.push(`sender LIKE ? ESCAPE '\\'`)
-    params.push(`%${escapeSqlLike(senderContains)}%`)
-  }
-
-  if (unreadOnly) {
-    conditions.push('is_read = 0')
-  }
-
-  if (!recipient && !senderContains) return null
-
-  return {
-    whereClause: `WHERE ${conditions.join(' AND ')}`,
-    params,
-  }
-}
 
 export function isMessagesTableMissing(error) {
   return String(error?.message || '').includes(`no such table: ${MESSAGE_TABLE}`)
@@ -51,6 +21,8 @@ export async function insertMessage(env, message) {
     `INSERT INTO ${MESSAGE_TABLE} (
       recipient,
       sender,
+      original_sender,
+      original_recipient,
       subject,
       preview_text,
       text_body,
@@ -63,11 +35,13 @@ export async function insertMessage(env, message) {
       source_truncated,
       parse_status,
       received_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
     .bind(
       message.recipient,
       message.sender,
+      message.original_sender ?? null,
+      message.original_recipient ?? null,
       message.subject,
       message.preview_text,
       message.text_body,
@@ -84,16 +58,15 @@ export async function insertMessage(env, message) {
     .run()
 }
 
-export async function consumeLatestMessageRow(env, { recipient, senderContains, unreadOnly, effect, includeSource }) {
-  const selector = buildNextMessageSelector({ recipient, senderContains, unreadOnly })
-
-  if (!selector) return null
+export async function consumeLatestMessageRow(env, { filters, effect, includeSource }) {
+  if (!filters || !hasMessageAddressFilter(filters)) return null
+  const { conditions, params } = buildMessageFilterConditions(filters)
 
   const fields = !includeSource
     ? MESSAGE_DETAIL_FIELDS_WITHOUT_SOURCE
     : MESSAGE_DETAIL_FIELDS
   const selection = `
-    ${selector.whereClause}
+    WHERE ${conditions.join(' AND ')}
     ORDER BY received_at DESC, id DESC
     LIMIT 1
   `
@@ -104,7 +77,7 @@ export async function consumeLatestMessageRow(env, { recipient, senderContains, 
        FROM ${MESSAGE_TABLE}
        ${selection}`
     )
-      .bind(...selector.params)
+      .bind(...params)
       .first()
   }
 
@@ -117,7 +90,7 @@ export async function consumeLatestMessageRow(env, { recipient, senderContains, 
        )
        RETURNING ${fields}`
     )
-      .bind(...selector.params)
+      .bind(...params)
       .first()
   }
 
@@ -129,7 +102,7 @@ export async function consumeLatestMessageRow(env, { recipient, senderContains, 
        )
        RETURNING ${fields}`
     )
-      .bind(...selector.params)
+      .bind(...params)
       .first()
   }
 
