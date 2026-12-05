@@ -29,7 +29,10 @@ function createDefaults() {
 
 export function createAnalysisState() {
   return {
+    statsRequestToken: 0,
+
     resetAnalysisState() {
+      this.statsRequestToken += 1
       Object.assign(this, createDefaults())
     },
 
@@ -55,6 +58,7 @@ export function createAnalysisState() {
     },
 
     markStatsDirty() {
+      this.statsRequestToken += 1
       this.statsNeedsRefresh = true
     },
 
@@ -67,13 +71,14 @@ export function createAnalysisState() {
 
     async fetchStats() {
       const generation = this.authGeneration
+      const requestToken = ++this.statsRequestToken
       try {
         const [summaryData, trendData, senderData] = await Promise.all([
           this.apiFetch('/api/analysis/summary'),
           this.apiFetch('/api/analysis/trend?days=14'),
           this.apiFetch('/api/analysis/senders?limit=5&days=14'),
         ])
-        if (generation !== this.authGeneration) return
+        if (generation !== this.authGeneration || requestToken !== this.statsRequestToken) return
 
         const s = summaryData.summary || {}
         this.stats = {
@@ -94,7 +99,7 @@ export function createAnalysisState() {
 
         this.renderCharts(trendData.trend?.series || [], senderData.senders || [])
       } catch (e) {
-        if (generation !== this.authGeneration) return
+        if (generation !== this.authGeneration || requestToken !== this.statsRequestToken) return
         const migrationRequired =
           e?.code === 'METRICS_MIGRATION_REQUIRED' ||
           String(e?.message || '').includes('Metrics tables missing')

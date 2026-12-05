@@ -81,29 +81,34 @@ body {
 
 /* Status Notifications */
 .status {
+  position: fixed;
+  z-index: 130;
+  inset-inline-end: 16px;
+  inset-block-end: max(16px, env(safe-area-inset-bottom));
+  box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 16px 20px;
+  gap: 8px;
+  max-inline-size: min(360px, calc(100% - 32px));
+  padding: 6px 8px 6px 14px;
   border-radius: var(--radius-md);
-  background: var(--bg-surface);
+  background: var(--bg-panel-solid);
   border: 1px solid var(--border-light);
+  box-shadow: var(--shadow-md);
+  color: var(--text-main);
   font-size: 14px;
-  flex: 0 0 auto;
+  overflow-wrap: anywhere;
 }
 .status.success {
-  background: var(--accent-soft);
   border-color: rgba(16, 185, 129, 0.3);
-  color: var(--text-main);
 }
 .status.error {
-  background: var(--warn-soft);
   border-color: rgba(239, 68, 68, 0.3);
-  color: var(--text-main);
 }
 
 .status-dismiss {
-  margin-left: auto;
+  flex: none;
+  margin-inline-start: auto;
 }
 
 /* Auth Overlay - New Feature */
@@ -515,6 +520,10 @@ body {
 .generated-address-card-inline .generated-address-input {
   padding: 9px 12px;
   font-size: 14px;
+}
+
+.generated-address-copy {
+  min-inline-size: calc(4em + 16px);
 }
 
 .generated-address-actions {
@@ -1289,17 +1298,6 @@ body {
   padding: 6px 10px;
   font-size: 12px;
 }
-.refresh-hint {
-  font-size: 12px;
-  color: var(--text-muted);
-  opacity: 0;
-  transition: opacity 150ms ease;
-  min-width: 56px;
-}
-.refresh-hint.visible {
-  opacity: 1;
-}
-
 .batch-actions {
   display: flex;
   gap: 8px;
@@ -1618,6 +1616,7 @@ body {
 
 /* Mail Content View */
 .mail-header-info {
+  container-type: inline-size;
   padding: 24px;
   border-bottom: 1px solid var(--border-light);
   background: var(--bg-surface);
@@ -1638,31 +1637,36 @@ body {
   min-width: 0;
 }
 .mail-meta-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 24px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) max-content;
+  gap: 6px 16px;
+}
+@container (max-width: 580px) {
+  .mail-meta-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .meta-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr) auto;
+  align-items: center;
   gap: 8px;
-  min-width: 0;
-  max-width: 100%;
+  min-inline-size: 0;
   font-size: 14px;
 }
 .meta-label {
   color: var(--text-muted);
-  flex-shrink: 0;
 }
 .meta-value {
   color: var(--text-main);
-  min-width: 0;
-  overflow-wrap: anywhere;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .meta-actions {
   display: inline-flex;
-  align-items: flex-start;
   gap: 6px;
-  flex-shrink: 0;
 }
 .meta-actions .btn {
   padding: 2px 7px;
@@ -1716,33 +1720,6 @@ body {
 .attach-size {
   color: var(--text-muted);
   font-size: 11px;
-}
-
-.action-links-bar {
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--border-light);
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-  background: var(--accent-soft);
-}
-
-.action-links-label {
-  font-size: 13px;
-  color: var(--accent-strong);
-  align-self: center;
-  margin-right: 8px;
-}
-
-.action-link-btn {
-  padding: 6px 14px;
-  font-size: 13px;
-  text-decoration: none;
-}
-
-.action-links-toggle {
-  margin-left: auto;
-  white-space: nowrap;
 }
 
 /* Reader Iframe & Content */

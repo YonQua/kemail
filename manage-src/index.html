@@ -596,8 +596,8 @@
 
         <!-- Global Error Notice -->
         <div class="status" :class="globalNoticeClass">
-            <span x-text="globalNotice"></span>
-            <button class="btn-icon status-dismiss" @click="clearGlobalNotice">✖</button>
+            <span role="status" x-text="globalNotice"></span>
+            <button type="button" class="btn btn-icon status-dismiss" aria-label="关闭提示" @click="clearGlobalNotice">✖</button>
         </div>
 
         <!-- Main Workspace (List + Reader) -->
@@ -634,24 +634,23 @@
                             :class="unreadFilterButtonClass">仅未读</button>
                         <button class="btn btn-secondary" @click="toggleStarFilter"
                             :class="starFilterButtonClass">仅星标</button>
-                        <button class="btn btn-secondary" @click="toggleSelectAllVisible" :class="selectAllButtonClass"
-                            x-text="selectAllButtonLabel"></button>
+                        <template x-if="canUseAdminActions">
+                            <button class="btn btn-secondary" @click="toggleSelectAllVisible" :class="selectAllButtonClass"
+                                x-text="selectAllButtonLabel"></button>
+                        </template>
                         <button class="btn btn-secondary" @click="applyMailFilters" :disabled="isRefreshing"
                             x-text="refreshButtonLabel"></button>
-                        <span class="refresh-hint" :class="refreshHintClass" x-text="refreshHint"></span>
                     </div>
 
                     <!-- Batch Actions -->
-                    <div class="batch-actions" :class="batchActionsClass">
-                        <span class="batch-count">已选 <span x-text="selectedCount"></span></span>
-                        <template x-if="canUseAdminActions">
+                    <template x-if="canUseAdminActions">
+                        <div class="batch-actions" :class="batchActionsClass">
+                            <span class="batch-count">已选 <span x-text="selectedCount"></span></span>
                             <button class="btn btn-secondary btn-compact" @click="markSelectedAsRead">标记已读</button>
-                        </template>
-                        <template x-if="canUseAdminActions">
                             <button class="btn btn-danger btn-compact" @click="deleteSelected">删除</button>
-                        </template>
-                        <button class="btn btn-icon batch-actions-clear" @click="clearSelectedIds">取消选取</button>
-                    </div>
+                            <button class="btn btn-icon batch-actions-clear" @click="clearSelectedIds">取消选取</button>
+                        </div>
+                    </template>
                 </div>
 
                 <div class="email-list" x-ref="mailList" tabindex="0" aria-label="邮件列表，使用上下方向键切换阅读"
@@ -669,10 +668,12 @@
                         <div class="email-row" @pointerdown="resetMailSwipe" @scroll="trackMailSwipe">
                             <div class="email-card" :class="mail.card_class" :data-mail-id="mail.id" tabindex="0"
                                 @click="openMailByEvent" @keydown="openMailByKey" :aria-label="mail.subject_label">
-                                <div class="email-card-checkbox" @click.stop>
-                                    <input type="checkbox" :checked="mail.is_selected" :data-mail-id="mail.id"
-                                        @change="toggleMailSelectionByEvent" class="mail-select-checkbox" />
-                                </div>
+                                <template x-if="canUseAdminActions">
+                                    <div class="email-card-checkbox" @click.stop>
+                                        <input type="checkbox" :checked="mail.is_selected" :data-mail-id="mail.id"
+                                            @change="toggleMailSelectionByEvent" class="mail-select-checkbox" />
+                                    </div>
+                                </template>
                                 <div class="email-avatar" :class="mail.avatar_class" x-text="mail.avatar_initial"></div>
                                 <div class="email-content">
                                     <div class="email-header">
@@ -766,7 +767,7 @@
                                 <div class="mail-meta-grid">
                                     <div class="meta-row">
                                         <span class="meta-label">发件人</span>
-                                        <strong class="meta-value" x-text="activeMailDetail.sender"></strong>
+                                        <strong class="meta-value" :title="activeMailDetail.sender" x-text="activeMailDetail.sender"></strong>
                                         <span class="meta-actions">
                                             <button type="button" class="btn btn-secondary" :data-address="detailSenderAddress" @click="copyMailAddress" aria-label="复制发件人地址">复制</button>
                                             <button type="button" class="btn btn-secondary" :data-address="detailSenderAddress" data-field="sender" @click="filterMailAddress" aria-label="按发件人筛选">筛选</button>
@@ -774,7 +775,7 @@
                                     </div>
                                     <div class="meta-row">
                                         <span class="meta-label">收件人</span>
-                                        <span class="meta-value" x-text="activeMailDetail.recipient"></span>
+                                        <span class="meta-value" :title="activeMailDetail.recipient" x-text="activeMailDetail.recipient"></span>
                                         <span class="meta-actions">
                                             <button type="button" class="btn btn-secondary" :data-address="activeMailDetail.recipient" @click="copyMailAddress" aria-label="复制收件人地址">复制</button>
                                             <button type="button" class="btn btn-secondary" :data-address="activeMailDetail.recipient" data-field="address" @click="filterMailAddress" aria-label="按收件人筛选">筛选</button>
@@ -782,7 +783,7 @@
                                     </div>
                                     <div class="meta-row">
                                         <span class="meta-label">时间</span>
-                                        <span class="meta-value" x-text="activeMailDetail.received_full_label"></span>
+                                        <span class="meta-value" :title="activeMailDetail.received_full_label" x-text="activeMailDetail.received_full_label"></span>
                                     </div>
                                 </div>
                             </div>
@@ -804,21 +805,6 @@
                                             </div>
                                         </template>
                                     </div>
-                                </div>
-                            </template>
-
-                            <!-- Action Links -->
-                            <template x-if="hasActionLinks">
-                                <div class="action-links-bar">
-                                    <strong class="action-links-label">快捷操作点：</strong>
-                                    <template x-for="link in visibleActionLinks">
-                                        <a :href="link.safe_url" target="_blank" rel="noopener noreferrer"
-                                            class="btn btn-primary action-link-btn" x-text="link.label_text"></a>
-                                    </template>
-                                    <template x-if="hasOverflowActionLinks">
-                                        <button type="button" class="btn btn-secondary btn-compact action-links-toggle"
-                                            @click="toggleActionLinksExpand" x-text="toggleActionLinksLabel"></button>
-                                    </template>
                                 </div>
                             </template>
 

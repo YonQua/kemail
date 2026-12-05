@@ -384,10 +384,10 @@ function renderDocsAppHtml(template, options) {
 }
 
 function buildManageAssets() {
-  const htmlTemplate = readFile(path.join(sourceDir, 'index.template.html'))
-  const docsAppTemplate = readFile(path.join(sourceDir, 'api-docs.template.html'))
-  checkAlpineTemplate(htmlTemplate, 'manage-src/index.template.html')
-  checkAlpineTemplate(docsAppTemplate, 'manage-src/api-docs.template.html')
+  const htmlTemplate = readFile(path.join(sourceDir, 'index.html'))
+  const docsAppTemplate = readFile(path.join(sourceDir, 'api-docs.html'))
+  checkAlpineTemplate(htmlTemplate, 'manage-src/index.html')
+  checkAlpineTemplate(docsAppTemplate, 'manage-src/api-docs.html')
   ensureDir(publicAssetsDir)
   const fullOpenapiSpec = readJson(path.join(specsDir, 'openapi.json'))
   const publicDocsSpec = sanitizeSpecForMachineConsumers(

@@ -12,16 +12,13 @@ const AVATAR_TONE_CLASSES = [
   'avatar-tone-10',
   'avatar-tone-11',
 ]
-const ACTION_LINK_PREVIEW_LIMIT = 6
-const ACTION_LINK_KEEP_LIMIT = 10
-const ACTION_LINK_MIN_SCORE = 6
 const MAIL_DETAIL_CACHE_LIMIT = 20
 const MAIL_DETAIL_TIMEOUT_MS = 15000
 const MAIL_PAGE_SIZE = 50
 const MAIL_READ_BATCH_DELAY_MS = 150
 const MAIL_READ_INTERVAL_MS = 1100
-const MAIL_READ_BATCH_SIZE = 100
-export function createDefaultMailQuery() {
+const MAIL_MUTATION_BATCH_SIZE = 100
+function createDefaultMailQuery() {
   return {
     address: '',
     sender: '',
@@ -60,125 +57,6 @@ function findAdjacentMail(mails, activeMail, direction, sort) {
     if (compareMailOrder(mails[index], activeMail, sort) < 0) return mails[index]
   }
   return null
-}
-
-function selectPriorityActionLinks(links) {
-  if (!Array.isArray(links) || links.length === 0) return []
-
-  const deduped = []
-  const seenUrls = new Set()
-  for (const link of links) {
-    const safeUrl = String(link?.safe_url || '')
-    if (!safeUrl || safeUrl === '#' || seenUrls.has(safeUrl)) continue
-    seenUrls.add(safeUrl)
-    deduped.push(link)
-  }
-  if (deduped.length <= ACTION_LINK_KEEP_LIMIT) return deduped
-
-  const scored = deduped
-    .map((link, index) => {
-      const score = Number(link?.score)
-      return {
-        link,
-        index,
-        score: Number.isFinite(score) ? score : 0,
-      }
-    })
-    .sort((a, b) => b.score - a.score || a.index - b.index)
-
-  const selected = scored
-    .filter((item) => item.score >= ACTION_LINK_MIN_SCORE)
-    .slice(0, ACTION_LINK_KEEP_LIMIT)
-
-  if (selected.length >= 2) {
-    return selected.map((item) => item.link)
-  }
-
-  return scored.slice(0, ACTION_LINK_KEEP_LIMIT).map((item) => item.link)
-}
-
-function safeLinkUrl(rawUrl, baseApiUrl) {
-  const value = String(rawUrl || '').trim()
-  if (!value) return '#'
-  try {
-    const parsed = new URL(value, baseApiUrl)
-    if (!['http:', 'https:', 'mailto:'].includes(parsed.protocol)) {
-      return '#'
-    }
-    return parsed.href
-  } catch (_) {
-    return '#'
-  }
-}
-
-function normalizeActionLinkLabel(label, url) {
-  const raw = String(label || '').trim()
-  if (!raw) return url || '打开链接'
-  const compacted = raw
-    .replace(/\r\n/g, '\n')
-    .replace(/\u00a0/g, ' ')
-    .split('\n')
-    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
-    .filter(Boolean)
-    .join('\n')
-  if (!compacted) return url || '打开链接'
-
-  const candidates = []
-  compacted
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .forEach((line, lineIndex) => {
-      const sentenceParts = line
-        .split(/[。！？!?；;]/)
-        .map((part) => part.trim())
-        .filter(Boolean)
-      const baseParts = sentenceParts.length ? sentenceParts : [line]
-      baseParts.forEach((part, partIndex) => {
-        candidates.push({ text: part, lineIndex, partIndex, tokenIndex: 0 })
-        if (/[\u3400-\u9fff]/.test(part) && /\s+/.test(part)) {
-          part
-            .split(/\s+/)
-            .map((token) => token.trim())
-            .filter(Boolean)
-            .forEach((token, tokenIndex) => {
-              candidates.push({ text: token, lineIndex, partIndex, tokenIndex: tokenIndex + 1 })
-            })
-        }
-      })
-    })
-
-  let bestText = ''
-  let bestScore = Number.NEGATIVE_INFINITY
-  for (const candidate of candidates) {
-    const text = candidate.text.replace(/[：:，,。！？!?;；、]+$/g, '').trim()
-    if (text.length < 2) continue
-    let score = 0
-    if (/https?:\/\//i.test(text) || /@/.test(text)) score -= 6
-    if (!/[\u3400-\u9fffA-Za-z0-9]/.test(text)) score -= 4
-    if (text.length <= 18) score += 4
-    else if (text.length <= 28) score += 2
-    else if (text.length <= 40) score += 1
-    else score -= 2
-
-    const cjkCount = (text.match(/[\u3400-\u9fff]/g) || []).length
-    const cjkRatio = cjkCount / text.length
-    if (cjkRatio > 0.6 && !/\s/.test(text)) score += 2
-    if (cjkRatio > 0.6 && /\s/.test(text)) score -= 1
-    score -= candidate.lineIndex * 0.6
-    score -= candidate.partIndex * 0.2
-    score -= candidate.tokenIndex * 0.1
-
-    if (score > bestScore) {
-      bestScore = score
-      bestText = text
-    }
-  }
-
-  if (!bestText) bestText = compacted.split('\n')[0] || ''
-  if (!bestText) return url || '打开链接'
-  if (bestText.length > 24) return bestText.slice(0, 24).trimEnd() + '…'
-  return bestText
 }
 
 function getSafeHtmlDocument(htmlStr) {
@@ -272,11 +150,6 @@ export function createInboxState() {
       this.mailRequestToken += 1
       this.isRefreshing = false
       this.mailServerTotal = 0
-      this.refreshHint = ''
-      if (this.refreshHintTimer) {
-        clearTimeout(this.refreshHintTimer)
-        this.refreshHintTimer = null
-      }
     },
 
     resetInboxQueryState() {
@@ -309,8 +182,6 @@ export function createInboxState() {
     mailHasMore: false,
     mailListReachedEnd: false,
     mailRequestToken: 0,
-    refreshHint: '',
-    refreshHintTimer: null,
     mailServerTotal: 0,
 
     // Reader State
@@ -326,7 +197,6 @@ export function createInboxState() {
     mailReadTimer: null,
     mailReadNotBefore: 0,
     mailReadEpoch: 0,
-    showAllActionLinks: false,
 
     updateSearchAddress(event) {
       this.mailQueryDraft.address = String(event?.target?.value || '')
@@ -343,18 +213,6 @@ export function createInboxState() {
 
     async applyMailFilters() {
       const nextQuery = normalizeMailQuery(this.mailQueryDraft)
-      this.mailQueryDraft = { ...nextQuery }
-      this.mailQueryApplied = { ...nextQuery }
-      this.clearActiveMailState()
-      this.clearSelectedIds()
-      await this.fetchMails()
-    },
-
-    async resetMailQueryToInbox(options = {}) {
-      const nextQuery = createDefaultMailQuery()
-      if (options.preserveSort === true) {
-        nextQuery.sort = this.mailQueryApplied.sort
-      }
       this.mailQueryDraft = { ...nextQuery }
       this.mailQueryApplied = { ...nextQuery }
       this.clearActiveMailState()
@@ -407,7 +265,7 @@ export function createInboxState() {
         this.selectedIds = []
       }
       this.mails = options.append ? mergeMailSummaries(this.mails, decorated) : decorated
-      this.syncActiveMailReference()
+      if (options.append) this.syncActiveMailReference()
       if (this.mailQueryApplied.unread) {
         this.removeMailsFromList(this.mails.filter((mail) => mail.is_read).map((mail) => mail.id))
       }
@@ -445,34 +303,14 @@ export function createInboxState() {
       this.isRefreshing = true
       this.mailLoadingMore = false
       this.mailListReachedEnd = false
-      if (this.refreshHintTimer) {
-        clearTimeout(this.refreshHintTimer)
-        this.refreshHintTimer = null
-      }
       const requestToken = ++this.mailRequestToken
-      const refreshStartedAt = Date.now()
-      this.refreshHint = '刷新中...'
       try {
         const data = await this.apiFetch(this.buildMailListRequestPath())
         if (requestToken !== this.mailRequestToken) return
         this.applyMailListResponse(data, { append: false })
-        const elapsed = Date.now() - refreshStartedAt
-        if (elapsed < 300) {
-          await new Promise((resolve) => setTimeout(resolve, 300 - elapsed))
-        }
-        if (requestToken !== this.mailRequestToken) return
-        this.refreshHint = '已刷新'
-        this.refreshHintTimer = setTimeout(() => {
-          this.refreshHint = ''
-          this.refreshHintTimer = null
-        }, 1500)
+        this.syncReaderAfterRefresh()
       } catch (e) {
         if (requestToken !== this.mailRequestToken) return
-        this.refreshHint = '刷新失败'
-        this.refreshHintTimer = setTimeout(() => {
-          this.refreshHint = ''
-          this.refreshHintTimer = null
-        }, 2000)
         this.showError('邮件列表加载失败: ' + e.message)
       } finally {
         if (requestToken === this.mailRequestToken) {
@@ -557,13 +395,6 @@ export function createInboxState() {
     get batchActionsClass() {
       return { 'is-hidden': !this.hasSelectedIds }
     },
-    get globalNoticeClass() {
-      return {
-        'is-hidden': !this.globalNotice,
-        success: this.globalNoticeTone === 'success',
-        error: this.globalNoticeTone !== 'success',
-      }
-    },
     isAllVisibleSelected() {
       const visibleIds = this.mails.map((m) => String(m.id))
       if (!visibleIds.length) return false
@@ -577,10 +408,7 @@ export function createInboxState() {
       return this.isAllVisibleSelected() ? '取消全选' : '全选当前'
     },
     get refreshButtonLabel() {
-      return this.isRefreshing ? '刷新中...' : '刷新列表'
-    },
-    get refreshHintClass() {
-      return { visible: Boolean(this.refreshHint) }
+      return this.isRefreshing ? '正在刷新' : '刷新列表'
     },
     clearSelectedIds() {
       this.selectedIds = []
@@ -655,19 +483,9 @@ export function createInboxState() {
           }))
         : []
 
-      const rawActionLinks = Array.isArray(detail?.artifacts?.links)
-        ? detail.artifacts.links.map((link) => ({
-            ...link,
-            label_text: normalizeActionLinkLabel(link?.label, link?.url),
-            safe_url: safeLinkUrl(link?.url, this.baseApiUrl),
-          }))
-        : []
-      const actionLinks = selectPriorityActionLinks(rawActionLinks)
-
       return {
         ...detail,
         attachments,
-        action_links: actionLinks,
         subject_label: detail?.subject || '无主题',
         received_full_label: this.formatDateFull(detail?.received_at),
         content_text_label: compactBodyTextValue(detail?.content?.text),
@@ -735,7 +553,6 @@ export function createInboxState() {
       this.activeMail = null
       this.activeMailDetail = null
       this.isMobileDrawerOpen = false
-      this.showAllActionLinks = false
     },
 
     // --- Reader logic --- //
@@ -808,7 +625,11 @@ export function createInboxState() {
     async filterMailAddress(event) {
       const { field, address } = event.currentTarget.dataset
       if (!address || !['address', 'sender'].includes(field)) return
-      this.mailQueryDraft = { ...createDefaultMailQuery(), sort: this.mailQueryApplied.sort, [field]: address }
+      await this.resetMailFilters({ [field]: address })
+    },
+
+    async resetMailFilters(filters = {}) {
+      this.mailQueryDraft = { ...createDefaultMailQuery(), ...filters, sort: this.mailQueryApplied.sort }
       await this.applyMailFilters()
     },
 
@@ -822,19 +643,34 @@ export function createInboxState() {
       detail.is_read = Boolean(this.activeMail.is_read || this.confirmedMailReadIds.has(detail.id))
       detail.is_starred = this.activeMail.is_starred
       this.activeMailDetail = detail
-      this.showAllActionLinks = false
       this.renderMode = detail.content?.html ? 'html' : 'text'
       this.resetDetailScroll()
     },
 
     async openMail(mail) {
       this.isMobileDrawerOpen = true
+      this.queueMailRead(mail.id)
+      await this.loadMailDetail(mail)
+    },
+
+    syncReaderAfterRefresh() {
+      const selected = this.activeMail && this.findMailById(this.activeMail.id)
+      const mail = selected || this.mails[0]
+      if (!mail) {
+        this.clearActiveMailState()
+      } else if (selected && this.activeMailDetail?.id === selected.id) {
+        this.activeMail = selected
+      } else {
+        void this.loadMailDetail(mail)
+      }
+    },
+
+    async loadMailDetail(mail) {
       if (this.activeMail?.id === mail.id && this.detailLoading) return
 
       this.cancelDetailRequest()
       const previousMail = this.activeMail
       this.activeMail = this.findMailById(mail.id) || mail
-      this.queueMailRead(mail.id)
       if (previousMail && previousMail !== this.activeMail) {
         this.updateMailCardClass(previousMail, false)
       }
@@ -951,7 +787,7 @@ export function createInboxState() {
         return
       }
       const epoch = this.mailReadEpoch
-      const ids = [...this.pendingMailReadIds].slice(0, MAIL_READ_BATCH_SIZE)
+      const ids = [...this.pendingMailReadIds].slice(0, MAIL_MUTATION_BATCH_SIZE)
       ids.forEach((id) => {
         this.pendingMailReadIds.delete(id)
         this.inflightMailReadIds.add(id)
@@ -1028,36 +864,6 @@ export function createInboxState() {
 
     get hasAttachments() {
       return Boolean(this.activeMailDetail?.attachments?.length)
-    },
-
-    get hasActionLinks() {
-      return Boolean(this.actionLinks.length)
-    },
-
-    get actionLinks() {
-      return Array.isArray(this.activeMailDetail?.action_links)
-        ? this.activeMailDetail.action_links
-        : []
-    },
-
-    get hasOverflowActionLinks() {
-      return this.actionLinks.length > ACTION_LINK_PREVIEW_LIMIT
-    },
-
-    get visibleActionLinks() {
-      if (this.showAllActionLinks || !this.hasOverflowActionLinks) return this.actionLinks
-      return this.actionLinks.slice(0, ACTION_LINK_PREVIEW_LIMIT)
-    },
-
-    get toggleActionLinksLabel() {
-      if (this.showAllActionLinks) return '收起快捷操作点'
-      const extraCount = this.actionLinks.length - ACTION_LINK_PREVIEW_LIMIT
-      return `显示更多 (${extraCount})`
-    },
-
-    toggleActionLinksExpand() {
-      if (!this.hasOverflowActionLinks) return
-      this.showAllActionLinks = !this.showAllActionLinks
     },
 
     get detailHasHtmlBody() {
@@ -1238,33 +1044,31 @@ export function createInboxState() {
       if (!this.canUseAdminActions) return
       const generation = this.authGeneration
       if (!this.selectedIds.length) return
-      if (!confirm(`确定批量删除这 ${this.selectedIds.length} 封邮件吗？`)) return
 
       const ids = this.selectedIds
         .map((id) => parseInt(String(id || ''), 10))
         .filter((id) => Number.isFinite(id) && id > 0)
       if (!ids.length) return
+      if (ids.length > MAIL_MUTATION_BATCH_SIZE) {
+        this.showError(`每次最多删除 ${MAIL_MUTATION_BATCH_SIZE} 封邮件，请分批删除`)
+        return
+      }
+      if (!confirm(`确定批量删除这 ${ids.length} 封邮件吗？`)) return
       try {
         const result = await this.apiFetch('/api/admin/messages/delete', {
           method: 'POST',
           body: JSON.stringify({ ids }),
         })
         if (generation !== this.authGeneration) return
-        const deleted =
-          Array.isArray(result.deleted) && result.deleted.length > 0 ? result.deleted : ids
-        const deletedIds = new Set(deleted.map((id) => Number(id)))
-        if (this.activeMail && deletedIds.has(this.activeMail.id)) {
-          this.clearActiveMailState()
-        }
-        await this.resetMailQueryToInbox({ preserveSort: true })
+        await this.resetMailFilters()
         if (generation !== this.authGeneration) return
         await this.refreshStatsAfterMutation()
         if (generation !== this.authGeneration) return
         const missing = Array.isArray(result.missing) ? result.missing : []
         if (missing.length > 0) {
-          this.showSuccess(`已删除 ${deletedIds.size} 封，${missing.length} 封已不存在`)
+          this.showSuccess(`已删除 ${result.deleted_count} 封，${missing.length} 封已不存在`)
         } else {
-          this.showSuccess(`已删除 ${deletedIds.size} 封邮件`)
+          this.showSuccess(`已删除 ${result.deleted_count} 封邮件`)
         }
       } catch (e) {
         if (generation !== this.authGeneration) return

@@ -286,6 +286,14 @@ export function createSessionState() {
       }
     },
 
+    get globalNoticeClass() {
+      return {
+        'is-hidden': !this.globalNotice,
+        success: this.globalNoticeTone === 'success',
+        error: this.globalNoticeTone !== 'success',
+      }
+    },
+
     setGlobalNotice(message, tone = 'error') {
       const nextMessage = String(message || '').trim()
       if (!nextMessage) return

@@ -348,31 +348,24 @@ export function createDomainsState() {
 
     async copyGeneratedAddress() {
       const generation = this.authGeneration
-      if (!this.generatedEmail) return
+      const address = this.generatedEmail
+      if (!address) return
 
+      let copyState = 'done'
       try {
-        await this.copyTextToClipboard(this.generatedEmail)
-        if (generation !== this.authGeneration) return
-        this.generatedAddressCopyState = 'done'
-        if (this.generatedAddressCopyTimer) {
-          clearTimeout(this.generatedAddressCopyTimer)
-        }
-        this.generatedAddressCopyTimer = setTimeout(() => {
-          this.generatedAddressCopyState = 'idle'
-          this.generatedAddressCopyTimer = null
-        }, 1800)
-      } catch (e) {
-        if (generation !== this.authGeneration) return
-        this.generatedAddressCopyState = 'failed'
-        this.showError('复制邮箱失败，请手动复制')
-        if (this.generatedAddressCopyTimer) {
-          clearTimeout(this.generatedAddressCopyTimer)
-        }
-        this.generatedAddressCopyTimer = setTimeout(() => {
-          this.generatedAddressCopyState = 'idle'
-          this.generatedAddressCopyTimer = null
-        }, 1800)
+        await this.copyTextToClipboard(address)
+      } catch {
+        copyState = 'failed'
       }
+      if (generation !== this.authGeneration || address !== this.generatedEmail) return
+
+      this.generatedAddressCopyState = copyState
+      if (copyState === 'failed') this.showError('复制邮箱失败，请手动复制')
+      clearTimeout(this.generatedAddressCopyTimer)
+      this.generatedAddressCopyTimer = setTimeout(() => {
+        this.generatedAddressCopyState = 'idle'
+        this.generatedAddressCopyTimer = null
+      }, 1800)
     },
 
     scrollGeneratedAddressCardIntoView() {
@@ -391,13 +384,8 @@ export function createDomainsState() {
 
     async useGeneratedAddressInInbox() {
       if (!this.generatedEmail) return
-      this.mailQueryDraft = {
-        ...createDefaultMailQuery(),
-        address: this.generatedEmail,
-        sort: this.mailQueryApplied.sort,
-      }
       this.switchTab('inbox')
-      await this.applyMailFilters()
+      await this.resetMailFilters({ address: this.generatedEmail })
     },
 
     get domainSyncButtonLabel() {
