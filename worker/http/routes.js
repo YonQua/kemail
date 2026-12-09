@@ -339,16 +339,23 @@ const API_ROUTE_DEFINITIONS = Object.freeze([
   }),
 ])
 
-function matchRouteDefinition(path, route) {
+const STATIC_ROUTE_MAP = new Map()
+const PATTERN_ROUTES = []
+for (const route of API_ROUTE_DEFINITIONS) {
   if (typeof route.path === 'string') {
-    return route.path === path ? { route, params: {} } : null
+    STATIC_ROUTE_MAP.set(route.path, route)
+  } else if (route.pattern instanceof RegExp) {
+    PATTERN_ROUTES.push(route)
   }
+}
 
-  const match = route.pattern instanceof RegExp ? path.match(route.pattern) : null
-  if (!match) return null
+function buildResolvedRoute(route, params, method) {
+  const { operations } = route
+  const operation = Object.hasOwn(operations, method) ? operations[method] : null
   return {
-    route,
-    params: typeof route.params === 'function' ? route.params(match) : {},
+    operation,
+    params,
+    allowedMethods: operation ? undefined : Object.keys(operations),
   }
 }
 
@@ -357,17 +364,16 @@ export function listApiRouteDefinitions() {
 }
 
 export function resolveApiRoute(path, method) {
-  for (const route of API_ROUTE_DEFINITIONS) {
-    const matched = matchRouteDefinition(path, route)
-    if (!matched) continue
+  const staticRoute = STATIC_ROUTE_MAP.get(path)
+  if (staticRoute) {
+    return buildResolvedRoute(staticRoute, {}, method)
+  }
 
-    const { operations } = matched.route
-    const operation = Object.hasOwn(operations, method) ? operations[method] : null
-    return {
-      operation,
-      params: matched.params,
-      allowedMethods: operation ? undefined : Object.keys(operations),
-    }
+  for (const route of PATTERN_ROUTES) {
+    const match = path.match(route.pattern)
+    if (!match) continue
+    const params = typeof route.params === 'function' ? route.params(match) : {}
+    return buildResolvedRoute(route, params, method)
   }
 
   return null

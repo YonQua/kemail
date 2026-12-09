@@ -3,20 +3,20 @@ import { compactDisplayText, normalizeText, stripHtml, truncateText } from '../s
 
 const CODE_PATTERN = /(?<!\d)(\d{6})(?!\d)/g
 
-export function buildPreviewText(textBody, htmlBody = '') {
+function buildPreviewText(textBody, htmlBody = '') {
   const previewSource = compactDisplayText(textBody) || compactDisplayText(stripHtml(htmlBody))
   return truncateText(previewSource)
 }
 
-export function extractCodes(subject, textBody) {
+function extractCodes(subject, textBody) {
   const content = `${normalizeText(subject)}\n${compactDisplayText(textBody)}`
   return Array.from(new Set(content.match(CODE_PATTERN) || []))
 }
 
-export function buildArtifacts({ subject = '', textBody = '', actionLinks = [] } = {}) {
+function buildArtifacts({ subject = '', textBody = '' } = {}) {
   return {
     codes: extractCodes(subject, textBody),
-    links: Array.isArray(actionLinks) ? actionLinks : [],
+    links: [],
   }
 }
 
@@ -29,7 +29,6 @@ export async function normalizeIncomingEmail(rawSource, fallbackSender, fallback
   const artifacts = buildArtifacts({
     subject: parsed.subject,
     textBody,
-    actionLinks: parsed.actionLinks,
   })
 
   return {

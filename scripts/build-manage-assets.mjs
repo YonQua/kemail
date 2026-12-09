@@ -1,36 +1,15 @@
-import '../manage-src/app/main.js'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { HTML_CSP } from '../worker/shared/constants.js'
-import { checkAlpineTemplate } from './check-alpine-template.mjs'
 
 const rootDir = process.cwd()
 const sourceDir = path.join(rootDir, 'manage-src')
 const sourceAssetsDir = path.join(sourceDir, 'assets')
-const sourceVendorDir = path.join(sourceDir, 'vendor')
 const specsDir = path.join(rootDir, 'specs')
 const publicDir = path.join(rootDir, 'public')
 const privateOutputDir = path.join(rootDir, '.generated')
 const publicAssetsDir = path.join(publicDir, 'assets')
-const MANAGED_ASSET_NAMES = new Set([
-  'manage',
-  'api-docs',
-  'ui-foundation',
-  'vendor-chart',
-  'vendor-alpine',
-])
-function isManagedAsset(filename) {
-  const match = filename.match(/^([a-z-]+)\.[a-f0-9]{10}\.(css|js)$/)
-  if (!match) return false
-  return MANAGED_ASSET_NAMES.has(match[1])
-}
-
-function isManagedLegacyAlias(filename) {
-  const match = filename.match(/^([a-z-]+)\.latest\.(css|js)$/)
-  if (!match) return false
-  return MANAGED_ASSET_NAMES.has(match[1])
-}
 
 function ensureDir(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true })
@@ -59,54 +38,42 @@ function replacePlaceholder(template, placeholder, value) {
   return template.replaceAll(placeholder, value)
 }
 
-function cleanupManageAssets(activeFilenames, activeModuleDirectory) {
-  for (const entry of fs.readdirSync(publicAssetsDir, { withFileTypes: true })) {
-    const filename = entry.name
-    if (entry.isDirectory()) {
-      if (/^manage\.[a-f0-9]{10}$/.test(filename) && filename !== activeModuleDirectory) {
-        fs.rmSync(path.join(publicAssetsDir, filename), { recursive: true, force: true })
-      }
-    } else if (isManagedLegacyAlias(filename) ||
-        (isManagedAsset(filename) && !activeFilenames.has(filename))) {
-      fs.rmSync(path.join(publicAssetsDir, filename), { force: true })
-    }
-  }
-}
-
 function removeGeneratedFile(filename) {
   fs.rmSync(path.join(publicDir, filename), { force: true })
 }
 
-function buildHashedAsset(sourcePath, baseName, ext, { stripSourceMap = false } = {}) {
-  const fileContent = readFile(sourcePath)
-  const source = stripSourceMap ? fileContent.replace(/\r?\n\/\/# sourceMappingURL=[^\r\n]+\s*$/, '\n') : fileContent
+function buildHashedAsset(sourcePath, baseName, ext) {
+  const source = readFile(sourcePath)
   const hash = hashContent(source)
   const filename = `${baseName}.${hash}.${ext}`
   return { source, filename, publicPath: `/assets/${filename}`, baseName, ext }
 }
 
-function buildManageModules(docsAsset, chartAsset, alpineAsset) {
-  const root = path.join(sourceDir, 'app')
-  const files = fs.readdirSync(root, { recursive: true })
-    .filter((name) => name.endsWith('.js'))
-    .sort()
-    .map((filename) => ({ filename, source: readFile(path.join(root, filename)) }))
-  files.push({
-    filename: 'entry.js',
-    source: [
-      `import ${JSON.stringify(docsAsset.publicPath)}`,
-      `import ${JSON.stringify(chartAsset.publicPath)}`,
-      "import { startManage } from './main.js'",
-      `await startManage(${JSON.stringify(alpineAsset.publicPath)})`,
-      '',
-    ].join('\n'),
-  })
-  const directory = `manage.${hashContent(JSON.stringify(files))}`
-  return files.map(({ filename, source }) => ({
-    source,
-    filename: `${directory}/${filename}`,
-    publicPath: `/assets/${directory}/${filename}`,
-  }))
+function collectViteManifestAssets() {
+  const manifestPath = path.join(publicDir, '.vite', 'manifest.json')
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error('Missing Vite manifest at public/.vite/manifest.json; run vite build first')
+  }
+  const manifest = readJson(manifestPath)
+  const files = new Set()
+  for (const entry of Object.values(manifest)) {
+    if (typeof entry?.file === 'string' && entry.file.startsWith('assets/')) {
+      files.add(entry.file.slice('assets/'.length))
+    }
+    for (const cssFile of entry?.css || []) {
+      if (typeof cssFile === 'string' && cssFile.startsWith('assets/')) {
+        files.add(cssFile.slice('assets/'.length))
+      }
+    }
+    for (const assetFile of entry?.assets || []) {
+      if (typeof assetFile === 'string' && assetFile.startsWith('assets/')) {
+        files.add(assetFile.slice('assets/'.length))
+      }
+    }
+  }
+  // Remove .vite metadata directory after reading so it is never uploaded as a public asset.
+  fs.rmSync(path.join(publicDir, '.vite'), { recursive: true, force: true })
+  return files
 }
 
 function escapeHtml(value) {
@@ -385,10 +352,7 @@ function renderDocsAppHtml(template, options) {
 }
 
 function buildManageAssets() {
-  const htmlTemplate = readFile(path.join(sourceDir, 'index.html'))
   const docsAppTemplate = readFile(path.join(sourceDir, 'api-docs.html'))
-  checkAlpineTemplate(htmlTemplate, 'manage-src/index.html')
-  checkAlpineTemplate(docsAppTemplate, 'manage-src/api-docs.html')
   ensureDir(publicAssetsDir)
   const fullOpenapiSpec = readJson(path.join(specsDir, 'openapi.json'))
   const publicDocsSpec = sanitizeSpecForMachineConsumers(
@@ -433,7 +397,6 @@ function buildManageAssets() {
     'ui-foundation',
     'css'
   )
-  const cssAsset = buildHashedAsset(path.join(sourceAssetsDir, 'manage.css'), 'manage', 'css')
   const apiDocsCssAsset = buildHashedAsset(
     path.join(sourceAssetsDir, 'api-docs.css'),
     'api-docs',
@@ -444,47 +407,44 @@ function buildManageAssets() {
     'api-docs',
     'js'
   )
-  const chartAsset = buildHashedAsset(
-    path.join(sourceVendorDir, 'chart.umd.min.js'),
-    'vendor-chart',
-    'js',
-    { stripSourceMap: true }
-  )
-  const alpineAsset = buildHashedAsset(
-    path.join(sourceVendorDir, 'alpine.cdn.min.js'),
-    'vendor-alpine',
-    'js'
-  )
-  const modules = buildManageModules(apiDocsJsAsset, chartAsset, alpineAsset)
-  const jsAsset = modules.find((asset) => asset.filename.endsWith('/entry.js'))
-  const assets = [
-    foundationCssAsset,
-    cssAsset,
-    apiDocsCssAsset,
-    apiDocsJsAsset,
-    ...modules,
-    chartAsset,
-    alpineAsset,
-  ]
+  const docsAssets = [foundationCssAsset, apiDocsCssAsset, apiDocsJsAsset]
 
-  const moduleDirectory = jsAsset.filename.split('/')[0]
-  cleanupManageAssets(new Set(assets.map((asset) => asset.filename)), moduleDirectory)
-  assets.forEach((asset) => {
+  ensureDir(publicAssetsDir)
+  const referencedViteAssets = collectViteManifestAssets()
+  const keepFilenames = new Set([
+    ...docsAssets.map((asset) => asset.filename),
+    ...referencedViteAssets,
+    'favicon.svg',
+  ])
+
+  for (const entry of fs.readdirSync(publicAssetsDir, { withFileTypes: true })) {
+    const filename = entry.name
+    if (entry.isDirectory()) {
+      if (/^manage\.[a-f0-9]{10}$/.test(filename)) {
+        fs.rmSync(path.join(publicAssetsDir, filename), { recursive: true, force: true })
+      }
+      continue
+    }
+    if (!keepFilenames.has(filename)) {
+      fs.rmSync(path.join(publicAssetsDir, filename), { force: true })
+    }
+  }
+
+  docsAssets.forEach((asset) => {
     const filename = path.join(publicAssetsDir, asset.filename)
     ensureDir(path.dirname(filename))
     writeFile(filename, asset.source)
   })
+  const faviconSource = path.join(rootDir, 'client', 'favicon.svg')
+  if (fs.existsSync(faviconSource)) {
+    fs.copyFileSync(faviconSource, path.join(publicAssetsDir, 'favicon.svg'))
+  }
 
-  const html = [
-    ['__UI_FOUNDATION_CSS__', foundationCssAsset.publicPath],
-    ['__MANAGE_CSS__', cssAsset.publicPath],
-    ['__API_DOCS_CSS__', apiDocsCssAsset.publicPath],
-    ['__MANAGE_JS__', jsAsset.publicPath],
-  ].reduce(
-    (template, [placeholder, assetPath]) => replacePlaceholder(template, placeholder, assetPath),
-    htmlTemplate
-  )
-  writeFile(path.join(publicDir, 'index.html'), html)
+  const immutableAssets = [
+    ...docsAssets.map((asset) => asset.publicPath),
+    ...Array.from(referencedViteAssets).map((name) => `/assets/${name}`),
+  ]
+
   writeFile(
     path.join(publicDir, 'api-docs.html'),
     renderDocsAppHtml(docsAppTemplate, {
@@ -558,8 +518,8 @@ function buildManageAssets() {
     '',
   ]
 
-  assets.forEach((asset) => {
-    headerLines.push(asset.publicPath)
+  immutableAssets.forEach((publicPath) => {
+    headerLines.push(publicPath)
     headerLines.push('  Cache-Control: public, max-age=31536000, immutable')
     headerLines.push('  X-Content-Type-Options: nosniff')
     headerLines.push('')
@@ -570,13 +530,11 @@ function buildManageAssets() {
   process.stdout.write(
     JSON.stringify(
       {
-        css: cssAsset.publicPath,
+        appAssets: Array.from(referencedViteAssets).map((name) => `/assets/${name}`),
         foundationCss: foundationCssAsset.publicPath,
-        js: jsAsset.publicPath,
         apiDocsCss: apiDocsCssAsset.publicPath,
         apiDocsJs: apiDocsJsAsset.publicPath,
-        chart: chartAsset.publicPath,
-        alpine: alpineAsset.publicPath,
+        favicon: '/assets/favicon.svg',
         docs: '/api-docs',
         docsSpec: '/api-docs-spec.json',
         openapi: '/openapi.json',

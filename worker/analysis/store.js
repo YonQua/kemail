@@ -82,25 +82,48 @@ export async function incrementReceivedMetrics(env, { receivedAt, sender }) {
   const updatedAt = toIsoString(receivedAt)
   const normalizedSender = normalizeMetricSender(sender)
 
-  await env.DB.prepare(
+  const dailyStmt = env.DB.prepare(
     `INSERT INTO mail_daily_metrics (day, received_total, updated_at)
      VALUES (?, 1, ?)
      ON CONFLICT(day) DO UPDATE SET
        received_total = mail_daily_metrics.received_total + 1,
        updated_at = excluded.updated_at`
-  )
-    .bind(metricDay, updatedAt)
-    .run()
+  ).bind(metricDay, updatedAt)
 
-  await env.DB.prepare(
+  const senderStmt = env.DB.prepare(
     `INSERT INTO mail_sender_daily_metrics (day, sender, received_total, updated_at)
      VALUES (?, ?, 1, ?)
      ON CONFLICT(day, sender) DO UPDATE SET
        received_total = mail_sender_daily_metrics.received_total + 1,
        updated_at = excluded.updated_at`
-  )
-    .bind(metricDay, normalizedSender, updatedAt)
-    .run()
+  ).bind(metricDay, normalizedSender, updatedAt)
+
+  if (typeof env.DB.batch === 'function') {
+    await env.DB.batch([dailyStmt, senderStmt])
+  } else {
+    await Promise.all([dailyStmt.run(), senderStmt.run()])
+  }
+}
+
+export async function incrementDeletedMetrics(env, delta, deletedAt = new Date().toISOString()) {
+  if (!env?.DB || delta <= 0) return
+
+  const metricDay = toUtcDay(deletedAt)
+  const updatedAt = toIsoString(deletedAt)
+  try {
+    await env.DB.prepare(
+      `INSERT INTO mail_daily_metrics (day, received_total, deleted_total, updated_at)
+       VALUES (?, 0, ?, ?)
+       ON CONFLICT(day) DO UPDATE SET
+         deleted_total = mail_daily_metrics.deleted_total + excluded.deleted_total,
+         updated_at = excluded.updated_at`
+    )
+      .bind(metricDay, delta, updatedAt)
+      .run()
+  } catch (error) {
+    if (String(error?.message || '').includes('no such table: mail_daily_metrics')) return
+    throw error
+  }
 }
 
 export async function readCurrentMailboxSummary(env) {
@@ -123,36 +146,50 @@ export async function readHistoricalSummary(env, { todayDay, startDay }) {
        (SELECT received_total FROM mail_daily_metrics WHERE day = ?) AS todayReceived,
        (SELECT COALESCE(SUM(received_total), 0) FROM mail_daily_metrics
         WHERE day >= ? AND day <= ?) AS last7DaysReceived,
+       (SELECT COALESCE(SUM(deleted_total), 0) FROM mail_daily_metrics) AS totalDeleted,
+       (SELECT deleted_total FROM mail_daily_metrics WHERE day = ?) AS todayDeleted,
+       (SELECT COALESCE(SUM(deleted_total), 0) FROM mail_daily_metrics
+        WHERE day >= ? AND day <= ?) AS last7DaysDeleted,
        (SELECT day FROM mail_daily_metrics ORDER BY day ASC LIMIT 1) AS historyStartDay`
   )
-    .bind(todayDay, startDay, todayDay)
+    .bind(todayDay, startDay, todayDay, todayDay, startDay, todayDay)
     .first()
 
   return {
     totalReceived: normalizeCount(row, 'totalReceived'),
     todayReceived: normalizeCount(row, 'todayReceived'),
     last7DaysReceived: normalizeCount(row, 'last7DaysReceived'),
+    totalDeleted: normalizeCount(row, 'totalDeleted'),
+    todayDeleted: normalizeCount(row, 'todayDeleted'),
+    last7DaysDeleted: normalizeCount(row, 'last7DaysDeleted'),
     historyStartDay: normalizeText(row?.historyStartDay),
   }
 }
 
 export async function readHistoricalTrend(env, { startDay, todayDay, days }) {
   const out = await env.DB.prepare(
-    'SELECT day, received_total as total FROM mail_daily_metrics WHERE day >= ? AND day <= ? ORDER BY day ASC'
+    'SELECT day, received_total as total, deleted_total as deleted FROM mail_daily_metrics WHERE day >= ? AND day <= ? ORDER BY day ASC'
   )
     .bind(startDay, todayDay)
     .all()
   const rows = out.results || []
-  const totalsByDay = new Map(rows.map((row) => [row.day, Number(row.total || 0)]))
+  const byDay = new Map(
+    rows.map((row) => [
+      row.day,
+      { total: Number(row.total || 0), deleted: Number(row.deleted || 0) },
+    ])
+  )
   const series = []
 
   for (let index = 0; index < days; index += 1) {
     const day = new Date(`${startDay}T00:00:00.000Z`)
     day.setUTCDate(day.getUTCDate() + index)
     const normalizedDay = day.toISOString().slice(0, 10)
+    const entry = byDay.get(normalizedDay)
     series.push({
       day: normalizedDay,
-      total: totalsByDay.get(normalizedDay) || 0,
+      total: entry?.total || 0,
+      deleted: entry?.deleted || 0,
     })
   }
 

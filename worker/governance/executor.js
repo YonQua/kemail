@@ -1,4 +1,5 @@
 import { AUTO_CLEAN_DAYS, DAY_IN_MS, DEFAULT_CLEANUP_RULE_DELETE_BATCH_SIZE } from '../shared/constants.js'
+import { recordMailDeleted } from '../analysis/service.js'
 import { messageContains } from '../messages/query.js'
 import { MESSAGE_TABLE, deleteMessagesBefore, deleteMessagesByIds } from '../messages/store.js'
 import {
@@ -98,6 +99,7 @@ export async function executeRetentionCleanup(env, options = {}) {
 
   const result = await deleteMessagesBefore(env, cutoffIso)
   const deletedCount = Number(result?.meta?.changes || 0)
+  await recordMailDeleted(env, deletedCount, triggeredAt)
 
   await updateGovernanceRetentionStatus(env, {
     retention_last_run_at: triggeredAt,
@@ -157,6 +159,7 @@ export async function executeCleanupRule(env, rule, options = {}) {
     if (ids.length < batchSize) break
   }
 
+  await recordMailDeleted(env, deletedCount, triggeredAt)
   if (persistRuleStatus && rule?.id) {
     await updateCleanupRuleRunStatus(env, rule.id, {
       last_run_at: triggeredAt,

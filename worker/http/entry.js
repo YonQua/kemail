@@ -16,6 +16,7 @@ import {
 import { resolveApiRoute } from './routes.js'
 import { API_RATE_LIMIT_CLASS } from './policy.js'
 import { handleStaticAssetRequest, handleStaticDocumentRequest } from './static-assets.js'
+import { logError } from '../shared/logging.js'
 
 function tooManyRequestsResponse(policy) {
   return jsonResponse(
@@ -53,7 +54,7 @@ export async function handleFetch(request, env) {
   const token = operation.readCredential
     ? (await operation.readCredential(request, env, url)) || ''
     : getBearerToken(request)
-  const role = resolveApiRole(token, env)
+  const role = await resolveApiRole(token, env)
   const authFailure = ensureApiRouteAccess(role, operation.auth)
   if (authFailure) {
     if (!(await checkRateLimit(request, env, UNAUTHORIZED_RATE_LIMIT_POLICY))) {
@@ -68,5 +69,10 @@ export async function handleFetch(request, env) {
       return tooManyRequestsResponse(rateLimitPolicy)
     }
   }
-  return operation.run({ request, env, url, role, params })
+  try {
+    return await operation.run({ request, env, url, role, params })
+  } catch (error) {
+    logError('Unhandled API route error', error, { path, method: request.method })
+    return jsonResponse({ ok: false, error: 'Internal error' }, 500)
+  }
 }

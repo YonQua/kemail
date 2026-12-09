@@ -37,12 +37,12 @@ export const STATIC_DOCUMENT_PATHS = new Map([
 ])
 export const STATIC_ASSET_PREFIX = '/assets/'
 export const IMMUTABLE_STATIC_ASSET_PATTERN =
-  /^\/assets\/(?:(?:manage|api-docs|ui-foundation|vendor-chart|vendor-alpine)\.[a-f0-9]{10}\.(?:css|js)|manage\.[a-f0-9]{10}\/(?:[a-z-]+\/)*[a-z-]+\.js)$/
+  /^\/assets\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{8,12}\.(?:css|js)$/
 export const RESPONSE_SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
 }
-export const JSON_SECURITY_HEADERS = {
+const JSON_SECURITY_HEADERS = {
   ...RESPONSE_SECURITY_HEADERS,
 }
 export const HTML_SECURITY_HEADERS = {

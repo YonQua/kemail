@@ -12,7 +12,7 @@ venv/
 .env
 .env.local
 .env.*
-docs/
+/docs/
 public/
 AGENTS.md
 wrangler.local.toml

@@ -6,7 +6,7 @@ import {
   resolveStaticAssetPath,
 } from './response.js'
 
-export async function fetchStaticAssetByPath(request, env, assetPath, responsePath = assetPath) {
+async function fetchStaticAssetByPath(request, env, assetPath, responsePath = assetPath) {
   if (!env.ASSETS || typeof env.ASSETS.fetch !== 'function') {
     return jsonResponse({ ok: false, error: 'Static assets unavailable' }, 500)
   }

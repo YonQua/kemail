@@ -1,6 +1,6 @@
 import { normalizeText } from './text.js'
 
-export function redactEmailLike(value) {
+function redactEmailLike(value) {
   const text = normalizeText(value)
   if (!text) return ''
 
@@ -19,14 +19,14 @@ export function redactEmailLike(value) {
   return `${safeLocal}@${safeDomain}`
 }
 
-export function redactFreeText(value) {
+function redactFreeText(value) {
   return normalizeText(String(value || '')).replace(
     /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
     (match) => redactEmailLike(match)
   )
 }
 
-export function redactContextValue(key, value) {
+function redactContextValue(key, value) {
   if (value == null || value === '') return value
   if (typeof value === 'number' || typeof value === 'boolean') return value
   if (Array.isArray(value)) return `[array:${value.length}]`

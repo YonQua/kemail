@@ -1,5 +1,5 @@
 import { parseJsonPayload, parseBooleanFlag } from '../http/request-input.js'
-import { invalidateAnalysisMemoryCache } from '../analysis/cache.js'
+import { notifyMetricsChanged } from '../analysis/service.js'
 import { jsonResponse } from '../http/response.js'
 import {
   countCleanupRuleMatches,
@@ -116,7 +116,7 @@ export async function updateGovernanceSettingsRequest({ request, env, url }) {
     }
 
     const settings = await updateGovernanceSettings(env, updatePayload)
-    invalidateAnalysisMemoryCache()
+    notifyMetricsChanged()
     return jsonResponse({ ok: true, settings })
   } catch (error) {
     if (error instanceof GovernanceTablesMissingError) {
@@ -152,9 +152,6 @@ export async function handleGovernanceRetentionRunRequest({ env, url }) {
   const path = url.pathname
   try {
     const result = await executeRetentionCleanup(env)
-    if (result.deleted_count > 0) {
-      invalidateAnalysisMemoryCache()
-    }
     return jsonResponse({ ok: true, result })
   } catch (error) {
     if (error instanceof GovernanceTablesMissingError) {
@@ -244,7 +241,7 @@ export async function handleCleanupRulesRunRequest({ env, url }) {
       onlyEnabled: true,
     })
     if (result.deleted_count > 0) {
-      invalidateAnalysisMemoryCache()
+      notifyMetricsChanged()
     }
     return jsonResponse({ ok: true, result })
   } catch (error) {
@@ -317,7 +314,7 @@ export async function handleCleanupRuleRunRequest({ env, url, params }) {
 
     const result = await executeCleanupRule(env, rule)
     if (result.deleted_count > 0) {
-      invalidateAnalysisMemoryCache()
+      notifyMetricsChanged()
     }
     return jsonResponse({ ok: true, result })
   } catch (error) {

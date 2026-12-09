@@ -1,6 +1,6 @@
 import { notifyInbox } from '../messages/inbox-push.js'
 import { resolveOriginalMailAddresses } from './forwarding.js'
-import { invalidateAnalysisMemoryCache } from '../analysis/cache.js'
+import { recordMailReceived } from '../analysis/service.js'
 import {
   MAX_PARSE_EMAIL_BYTES,
   MAX_RAW_EMAIL_BYTES,
@@ -14,7 +14,6 @@ import {
   buildStoredMessageForPartialParse,
   normalizeIncomingEmail,
 } from './content.js'
-import { incrementReceivedMetrics } from '../analysis/store.js'
 import { decodeRawEmailBytes, readRawEmailBytes } from './parser.js'
 import { appendReadableNotice, normalizeAddress } from '../shared/text.js'
 import { logError } from '../shared/logging.js'
@@ -94,11 +93,10 @@ export async function receiveMail(message, env, ctx) {
       if (ctx?.waitUntil) ctx.waitUntil(notification)
       else await notification
     }
-    await incrementReceivedMetrics(env, {
+    await recordMailReceived(env, {
       receivedAt,
       sender: storedMessage.sender,
     })
-    invalidateAnalysisMemoryCache()
   } catch (err) {
     logError('Email worker error', err, { recipient, fallbackSender, fallbackSubject })
   }

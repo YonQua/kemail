@@ -463,6 +463,7 @@
           },
           "links": {
             "type": "array",
+            "description": "已退役字段，为保持响应结构兼容而保留，新入站邮件固定返回空数组 []。",
             "items": {
               "$ref": "#/components/schemas/ActionLink"
             }

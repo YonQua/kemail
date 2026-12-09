@@ -1,4 +1,4 @@
-import { invalidateAnalysisMemoryCache } from '../analysis/cache.js'
+import { recordMailDeleted } from '../analysis/service.js'
 import {
   AUTO_CLEAN_DAYS,
   DAY_IN_MS,
@@ -24,7 +24,6 @@ export async function runScheduled(_event, env) {
     const totalDeleted =
       Number(outcome?.retention?.deleted_count || 0) + Number(outcome?.rules?.deleted_count || 0)
     if (totalDeleted > 0) {
-      invalidateAnalysisMemoryCache()
       console.log(
         `[定时治理] retention=${Number(outcome?.retention?.deleted_count || 0)} rule_cleanup=${Number(outcome?.rules?.deleted_count || 0)}`
       )
@@ -34,7 +33,7 @@ export async function runScheduled(_event, env) {
       try {
         const fallback = await runFallbackRetentionCleanup(env)
         if (fallback.deleted > 0) {
-          invalidateAnalysisMemoryCache()
+          await recordMailDeleted(env, fallback.deleted)
           console.log(`[定时清理] 已删除 ${fallback.deleted} 封超过 ${AUTO_CLEAN_DAYS} 天的旧邮件`)
         }
         return

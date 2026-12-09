@@ -2,8 +2,11 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import { handleFetch } from '../worker/http/entry.js'
+import { checkRateLimit } from '../worker/http/auth.js'
 import { receiveMail } from '../worker/mail/receive.js'
 import { InboxPush, openInboxSocket } from '../worker/messages/inbox-push.js'
+import { executeCleanupRule, executeRetentionCleanup } from '../worker/governance/executor.js'
+import { readHistoricalTrend } from '../worker/analysis/store.js'
 
 const KEYS = {
   read: 'test-read-key-1',
@@ -609,4 +612,142 @@ test('InboxPush DO notifies active sockets, prunes expired sockets, and sanitize
   } finally {
     globalThis.WebSocketRequestResponsePair = origPair
   }
+})
+
+// --- 5. Daily Deleted Metrics & Governance Regression ---
+
+test('daily deleted metrics record single delete, batch delete, next(delete), retention, and rule cleanup', async () => {
+  const db = createSqliteDb({ includeMetrics: true })
+  try {
+    db.exec('ALTER TABLE mail_daily_metrics ADD COLUMN deleted_total INTEGER NOT NULL DEFAULT 0')
+    db.exec(`
+      CREATE TABLE mail_governance_settings (
+        id INTEGER PRIMARY KEY,
+        retention_enabled INTEGER NOT NULL DEFAULT 1,
+        retention_days INTEGER NOT NULL DEFAULT 3,
+        retention_last_run_at TEXT DEFAULT '',
+        retention_last_deleted_count INTEGER DEFAULT 0,
+        retention_last_error TEXT DEFAULT '',
+        rules_last_run_at TEXT DEFAULT '',
+        rules_last_deleted_count INTEGER DEFAULT 0,
+        rules_last_rule_count INTEGER DEFAULT 0,
+        rules_last_error TEXT DEFAULT '',
+        scheduled_last_run_at TEXT DEFAULT '',
+        scheduled_last_error TEXT DEFAULT '',
+        created_at TEXT DEFAULT '',
+        updated_at TEXT DEFAULT ''
+      );
+      INSERT INTO mail_governance_settings (id, retention_enabled, retention_days) VALUES (1, 1, 3);
+    `)
+    const todayIso = new Date().toISOString()
+    const todayDay = todayIso.slice(0, 10)
+    const oldIso = '2020-01-01T00:00:00.000Z'
+
+    seedEmail(db, { recipient: 'a@alpha.test', subject: 'single', received_at: todayIso })
+    seedEmail(db, { recipient: 'b@alpha.test', subject: 'batch1', received_at: todayIso })
+    seedEmail(db, { recipient: 'c@alpha.test', subject: 'batch2', received_at: todayIso })
+    seedEmail(db, { recipient: 'd@alpha.test', subject: 'nextdel', received_at: todayIso })
+    seedEmail(db, { recipient: 'e@alpha.test', subject: 'expired', received_at: oldIso })
+    seedEmail(db, { recipient: 'f@alpha.test', subject: 'promo-rule', received_at: todayIso })
+
+    const env = createEnv({ db })
+
+    // 1) Single delete (+1)
+    assert.equal((await handleFetch(makeRequest('/api/admin/messages/1', { method: 'DELETE', token: KEYS.admin }), env)).status, 200)
+    // 2) Batch delete (+2)
+    assert.equal((await handleFetch(makeRequest('/api/admin/messages/delete', {
+      method: 'POST',
+      token: KEYS.admin,
+      body: JSON.stringify({ ids: [2, 3] }),
+    }), env)).status, 200)
+    // 3) next(delete) (+1)
+    assert.equal((await handleFetch(makeRequest('/api/messages/next', {
+      method: 'POST',
+      token: KEYS.consume,
+      body: JSON.stringify({ address: 'd@alpha.test', effect: 'delete' }),
+    }), env)).status, 200)
+    // 4) Retention cleanup (+1)
+    const retentionRes = await executeRetentionCleanup(env, { triggeredAt: todayIso })
+    assert.equal(retentionRes.deleted_count, 1)
+    // 5) Rule cleanup (+1)
+    const ruleRes = await executeCleanupRule(env, { name: 'promo', subject_contains: 'promo-rule' }, {
+      triggeredAt: todayIso,
+      persistRuleStatus: false,
+    })
+    assert.equal(ruleRes.deleted_count, 1)
+
+    const summaryRes = await handleFetch(makeRequest('/api/analysis/summary', { token: KEYS.read }), env)
+    assert.equal(summaryRes.status, 200)
+    const { summary } = await summaryRes.json()
+    assert.equal(summary.todayDeleted, 6)
+    assert.equal(summary.totalDeleted, 6)
+
+    const trend = await readHistoricalTrend(env, { startDay: todayDay, todayDay, days: 1 })
+    assert.equal(trend[0].deleted, 6)
+  } finally {
+    db.close()
+  }
+})
+
+test('executeCleanupRule early-returns cleanly when rule has no matcher', async () => {
+  const db = createSqliteDb({ includeMetrics: true })
+  try {
+    const result = await executeCleanupRule(createEnv({ db }), { id: 1, name: 'empty' }, {
+      persistRuleStatus: false,
+    })
+    assert.equal(result.skipped, true)
+    assert.equal(result.deleted_count, 0)
+    assert.equal(result.error, 'Rule has no matcher')
+  } finally {
+    db.close()
+  }
+})
+
+// --- 6. Entry Error Boundary, Strict JSON Object Parsing & Bounded Memory Rate Limit ---
+
+test('entry error boundary catches unhandled route exceptions and returns standard JSON 500', async () => {
+  const db = createSqliteDb({ includeEmails: false })
+  try {
+    const res = await handleFetch(makeRequest('/api/admin/tags', { token: KEYS.read }), createEnv({ db }))
+    assert.equal(res.status, 500)
+    assert.equal(res.headers.get('X-Content-Type-Options'), 'nosniff')
+    assert.deepEqual(await res.json(), { ok: false, error: 'Internal error' })
+  } finally {
+    db.close()
+  }
+})
+
+test('parseJsonPayload rejects non-object JSON payloads with 400 Invalid request body', async () => {
+  const db = createSqliteDb()
+  try {
+    const env = createEnv({ db })
+    for (const rawBody of ['[]', '123', '"hello"', 'null']) {
+      const res = await handleFetch(makeRequest('/api/messages/next', {
+        method: 'POST',
+        token: KEYS.read,
+        body: rawBody,
+      }), env)
+      assert.equal(res.status, 400)
+      assert.deepEqual(await res.json(), { ok: false, error: 'Invalid request body' })
+    }
+  } finally {
+    db.close()
+  }
+})
+
+test('memory rate limit enforces capacity cap and still blocks repeated callers', async () => {
+  const env = { DB: {} }
+  const policy = { scope: 'test-cap', limit: 2, windowSeconds: 60, storage: 'memory', maxEntries: 3 }
+  for (let i = 0; i < 5; i += 1) {
+    const req = new Request('https://mail.example/api/domains', {
+      headers: { 'CF-Connecting-IP': `198.51.100.${i + 1}` },
+    })
+    assert.equal(await checkRateLimit(req, env, { ...policy, token: `tok-${i}` }), true)
+  }
+  const repeatReq = new Request('https://mail.example/api/domains', {
+    headers: { 'CF-Connecting-IP': '198.51.100.99' },
+  })
+  assert.equal(await checkRateLimit(repeatReq, env, { ...policy, token: 'tok-repeat' }), true)
+  assert.equal(await checkRateLimit(repeatReq, env, { ...policy, token: 'tok-repeat' }), true)
+  assert.equal(await checkRateLimit(repeatReq, env, { ...policy, token: 'tok-repeat' }), false)
 })

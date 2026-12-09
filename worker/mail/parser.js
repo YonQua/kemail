@@ -1,6 +1,5 @@
 import PostalMime from 'postal-mime'
 import { compactDisplayText, normalizeHeaders, normalizeText, stripHtml } from '../shared/text.js'
-import { extractActionLinks, extractActionLinksFromText } from './links.js'
 import { logError } from '../shared/logging.js'
 
 let wasmMailParserModulePromise = null
@@ -145,11 +144,6 @@ function buildParsedEmailResult({
   const normalizedHtml = normalizeText(bodyHtml)
   const normalizedText = selectPreferredBodyText(bodyText, normalizedHtml, rawSource)
 
-  let actionLinks = extractActionLinks(normalizedHtml)
-  if (actionLinks.length === 0) {
-    actionLinks = extractActionLinksFromText(normalizedText)
-  }
-
   return {
     sender: resolvedSender,
     subject: resolvedSubject,
@@ -157,7 +151,6 @@ function buildParsedEmailResult({
     bodyHtml: normalizedHtml,
     headers: normalizeHeaders(headers),
     attachments: normalizeAttachments(attachments),
-    actionLinks,
     parser,
   }
 }

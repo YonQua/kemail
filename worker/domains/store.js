@@ -92,8 +92,8 @@ export async function syncManagedDomains(env, zones, syncedAt) {
     throw new ManagedDomainSyncGuardError('Cloudflare 未返回任何 Zone，已中止同步以保护现有域名池')
   }
 
-  for (const zone of normalizedZones) {
-    await env.DB.prepare(
+  const statements = normalizedZones.map((zone) =>
+    env.DB.prepare(
       `INSERT INTO managed_domains (
         zone_id,
         domain,
@@ -110,24 +110,30 @@ export async function syncManagedDomains(env, zones, syncedAt) {
         last_synced_at = excluded.last_synced_at,
         sync_error = excluded.sync_error,
         updated_at = excluded.updated_at`
-    )
-      .bind(zone.zone_id, zone.domain, zone.zone_status, syncedAt, '', syncedAt, syncedAt)
-      .run()
-  }
+    ).bind(zone.zone_id, zone.domain, zone.zone_status, syncedAt, '', syncedAt, syncedAt)
+  )
 
   const zoneIds = normalizedZones.map((zone) => zone.zone_id)
   if (zoneIds.length > 0) {
-    await env.DB.prepare(
-      `UPDATE managed_domains
-       SET zone_status = ?,
-           issuable_enabled = 0,
-           last_synced_at = ?,
-           sync_error = ?,
-           updated_at = ?
-       WHERE zone_id NOT IN (SELECT value FROM json_each(?))`
+    statements.push(
+      env.DB.prepare(
+        `UPDATE managed_domains
+         SET zone_status = ?,
+             issuable_enabled = 0,
+             last_synced_at = ?,
+             sync_error = ?,
+             updated_at = ?
+         WHERE zone_id NOT IN (SELECT value FROM json_each(?))`
+      ).bind('missing', syncedAt, 'Not returned by latest Cloudflare sync', syncedAt, JSON.stringify(zoneIds))
     )
-      .bind('missing', syncedAt, 'Not returned by latest Cloudflare sync', syncedAt, JSON.stringify(zoneIds))
-      .run()
+  }
+
+  if (statements.length > 0) {
+    if (typeof env.DB.batch === 'function') {
+      await env.DB.batch(statements)
+    } else {
+      for (const stmt of statements) await stmt.run()
+    }
   }
 
   return listManagedDomains(env)

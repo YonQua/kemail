@@ -16,10 +16,12 @@
     "openapi"
   ],
   "scripts": {
-    "build:manage": "node scripts/build-manage-assets.mjs",
-    "check:alpine": "node scripts/check-alpine-template.mjs",
+    "build:manage": "vite build && node scripts/build-manage-assets.mjs",
+    "typecheck": "tsc --noEmit",
     "check:routes": "node scripts/check-routes-openapi.mjs",
-    "test": "node --test scripts/test-cleanup-rules.mjs scripts/test-worker-core.mjs && npm run check:routes && npm run check:alpine",
+    "check:arch": "node scripts/check-architecture.mjs",
+    "test": "npm run typecheck && node --test scripts/test-cleanup-rules.mjs scripts/test-worker-core.mjs && npm run check:routes && npm run check:arch",
+    "dev:client": "vite",
     "dev": "npm run build:manage && wrangler dev",
     "dev:scheduled": "npm run build:manage && wrangler dev --test-scheduled",
     "deploy": "npm run build:manage && wrangler deploy",
@@ -27,10 +29,19 @@
     "verify:predeploy": "npm run build:manage && HOME=/tmp XDG_CONFIG_HOME=/tmp wrangler deploy --dry-run"
   },
   "dependencies": {
+    "chart.js": "^4.6.3",
+    "lucide-react": "^1.89.0",
     "mail-parser-wasm-worker": "^0.2.1",
-    "postal-mime": "^2.7.3"
+    "postal-mime": "^2.7.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
     "wrangler": "^4.133.0"
   }
 }

@@ -73,51 +73,11 @@ export function appendReadableNotice(baseText, notice) {
   return compacted ? `${compacted}\n\n${resolvedNotice}` : resolvedNotice
 }
 
-export function decodeBasicEntities(value) {
-  return String(value || '')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-}
-
 export function truncateText(value, maxLength = EMAIL_PREVIEW_LIMIT) {
   const text = compactDisplayText(value)
   if (!text) return ''
   if (text.length <= maxLength) return text
   return text.slice(0, maxLength).trimEnd() + '…'
-}
-
-export function sanitizeEmailHtml(html) {
-  if (!html || typeof html !== 'string') return ''
-  const withoutDangerousTags = html
-    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
-    .replace(/<link\b[^>]*>/gi, '')
-    .replace(/<(iframe|object|embed|base|meta|form)[\s\S]*?>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<(iframe|object|embed|base|meta|form)\b[^>]*\/?>/gi, '')
-    .replace(/\s+on[a-z]+\s*=\s*(['"]).*?\1/gi, '')
-    .replace(/\s+on[a-z]+\s*=\s*[^\s>]+/gi, '')
-    .replace(/@import[^;]+;/gi, '')
-    .replace(/url\((?!['"]?(?:data|cid|https?):)[^)]+\)/gi, 'none')
-    .replace(/\s+(href|src)\s*=\s*(['"])\s*javascript:[\s\S]*?\2/gi, ' $1="#"')
-
-  return withoutDangerousTags
-    .replace(/\s+(src|srcset|poster)=\s*(['"])([\s\S]*?)\2/gi, (_match, attr, quote, value) => {
-      const trimmed = String(value || '').trim()
-      if (/^(cid:|data:|https:)/i.test(trimmed)) {
-        return ` ${attr}=${quote}${trimmed}${quote}`
-      }
-      return ''
-    })
-    .replace(/\s+(src|srcset|poster)=\s*([^\s>]+)/gi, (_match, attr, value) => {
-      const trimmed = String(value || '').trim()
-      if (/^(cid:|data:|https:)/i.test(trimmed)) {
-        return ` ${attr}=${trimmed}`
-      }
-      return ''
-    })
 }
 
 export function normalizeHeaders(headers) {

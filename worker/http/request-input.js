@@ -2,7 +2,11 @@ import { logError } from '../shared/logging.js'
 
 export async function parseJsonPayload(request, path, actionLabel) {
   try {
-    return await request.json()
+    const parsed = await request.json()
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null
+    }
+    return parsed
   } catch (error) {
     logError(`${actionLabel} payload parse failed`, error, { path })
     return null

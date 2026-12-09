@@ -106,7 +106,7 @@ function allRowsOrThrowMissingTable(statement) {
   return withGovernanceTables(() => statement.all())
 }
 
-export function normalizeGovernanceSettingsInput(input = {}) {
+function normalizeGovernanceSettingsInput(input = {}) {
   const retentionEnabled =
     input?.retention_enabled === 0 || input?.retention_enabled === false ? 0 : 1
 
@@ -133,7 +133,7 @@ export function hasCleanupRuleMatcher(rule) {
   return Boolean(rule?.recipient || rule?.sender_contains || rule?.subject_contains)
 }
 
-export async function ensureGovernanceSettingsRow(env) {
+async function ensureGovernanceSettingsRow(env) {
   const now = new Date().toISOString()
   await runOrThrowMissingTable(
     env.DB.prepare(

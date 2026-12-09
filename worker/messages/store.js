@@ -2,9 +2,9 @@ import { buildMessageCountQuery, buildMessageListQuery, buildMessageFilterCondit
 
 export { MESSAGE_TABLE }
 
-export const MESSAGE_SUMMARY_FIELDS =
+const MESSAGE_SUMMARY_FIELDS =
   'id, recipient, sender, original_sender, original_recipient, subject, preview_text, received_at, is_read'
-export const MESSAGE_DETAIL_FIELDS =
+const MESSAGE_DETAIL_FIELDS =
   'id, recipient, sender, original_sender, original_recipient, subject, preview_text, text_body, html_body, raw_source, headers_json, attachments_json, artifacts_json, source_available, source_truncated, parse_status, received_at, is_read'
 // Keep the schema check for raw_source while excluding its value from the D1 result.
 const MESSAGE_DETAIL_FIELDS_WITHOUT_SOURCE = MESSAGE_DETAIL_FIELDS.replace(
@@ -116,20 +116,16 @@ export async function selectMessageRowById(env, id, { includeSource = true } = {
     .first()
 }
 
-export async function selectMessageRecipientById(env, id) {
-  return env.DB.prepare(`SELECT id, recipient FROM ${MESSAGE_TABLE} WHERE id = ?`).bind(id).first()
-}
-
-export async function selectMessageRecipientsByIds(env, ids) {
+export async function deleteMessagesByIdsReturning(env, ids) {
   if (!Array.isArray(ids) || ids.length === 0) return []
 
   const out = await env.DB.prepare(
-    `SELECT id, recipient FROM ${MESSAGE_TABLE} WHERE id IN (SELECT value FROM json_each(?))`
+    `DELETE FROM ${MESSAGE_TABLE} WHERE id IN (SELECT value FROM json_each(?)) RETURNING id`
   )
     .bind(JSON.stringify(ids))
     .all()
 
-  return Array.isArray(out?.results) ? out.results : []
+  return Array.isArray(out?.results) ? out.results.map((row) => Number(row.id)) : []
 }
 
 export function deleteMessagesBefore(env, cutoffIso) {

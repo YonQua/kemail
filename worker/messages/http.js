@@ -1,18 +1,16 @@
 import { formatMessageDetail, formatMessageSummary } from './presenter.js'
 import { parseJsonPayload, parseBooleanFlag } from '../http/request-input.js'
-import { invalidateAnalysisMemoryCache } from '../analysis/cache.js'
+import { notifyMetricsChanged, recordMailDeleted } from '../analysis/service.js'
 import { API_ROLE } from '../http/auth.js'
 import { MAX_BATCH_MESSAGE_IDS } from '../shared/constants.js'
 import {
   consumeLatestMessageRow,
   deleteMessageById,
-  deleteMessagesByIds,
+  deleteMessagesByIdsReturning,
   isMessagesTableMissing,
   readMessagePage,
   readLatestMessageId,
   hasNewMatchingMessage,
-  selectMessageRecipientById,
-  selectMessageRecipientsByIds,
   selectMessageRowById,
   updateMessageReadState,
 } from './store.js'
@@ -148,8 +146,10 @@ export async function handleMessagesNextRequest({ request, env, url, role }) {
       return jsonResponse({ ok: true, message: null })
     }
 
-    if (effect !== 'none') {
-      invalidateAnalysisMemoryCache()
+    if (effect === 'delete') {
+      await recordMailDeleted(env, 1)
+    } else if (effect !== 'none') {
+      notifyMetricsChanged()
     }
 
     return jsonResponse({
@@ -288,11 +288,11 @@ export async function deleteAdminMessage({ env, params, url }) {
   const id = params.id
   const path = url.pathname
   try {
-    const existing = await selectMessageRecipientById(env, id)
-    if (!existing) return jsonResponse({ ok: false, error: 'Not found' }, 404)
+    const result = await deleteMessageById(env, id)
+    const deleted = Number(result?.meta?.changes ?? 0)
+    if (deleted === 0) return jsonResponse({ ok: false, error: 'Not found' }, 404)
 
-    await deleteMessageById(env, id)
-    invalidateAnalysisMemoryCache()
+    await recordMailDeleted(env, deleted)
     return jsonResponse({ ok: true, deleted: String(id) })
   } catch (error) {
     if (isMessagesTableMissing(error)) {
@@ -313,16 +313,15 @@ export async function handleAdminMessageBatchDeleteRequest({ request, env, url }
   if (errorResponse) return errorResponse
 
   try {
-    const rows = await selectMessageRecipientsByIds(env, ids)
-    const existingIds = new Set(rows.map((row) => Number(row.id)))
+    const deletedIds = await deleteMessagesByIdsReturning(env, ids)
+    const deletedSet = new Set(deletedIds)
 
-    if (rows.length > 0) {
-      await deleteMessagesByIds(env, ids)
-      invalidateAnalysisMemoryCache()
+    if (deletedIds.length > 0) {
+      await recordMailDeleted(env, deletedIds.length)
     }
 
-    const deleted = ids.filter((id) => existingIds.has(id)).map((id) => String(id))
-    const missing = ids.filter((id) => !existingIds.has(id)).map((id) => String(id))
+    const deleted = ids.filter((id) => deletedSet.has(id)).map((id) => String(id))
+    const missing = ids.filter((id) => !deletedSet.has(id)).map((id) => String(id))
 
     return jsonResponse({
       ok: true,
@@ -355,7 +354,7 @@ export async function handleAdminMessageReadRequest({ request, env, url }) {
 
   try {
     const result = await updateMessageReadState(env, ids, readValue)
-    invalidateAnalysisMemoryCache()
+    notifyMetricsChanged()
     return jsonResponse({ ok: true, updated: result?.meta?.changes || 0 })
   } catch (error) {
     if (isMessagesTableMissing(error)) {

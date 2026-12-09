@@ -26,9 +26,10 @@
 
 - `worker.js`：Cloudflare Worker 入口
 - `worker/`：HTTP、收信、邮件查询、域名、治理与统计功能模块
-- `worker/shared/` 与 `worker/mail/`：文本规范化、链接提取、URL 解包和日志脱敏
-- `manage-src/app/`：管理台原生 ES 模块，按功能组织。模板和独立文档页仍位于 `manage-src/`
-- `scripts/build-manage-assets.mjs`：构建本地 `public/` 静态产物
+- `worker/shared/` 与 `worker/mail/`：文本规范化、MIME 解析、验证码提取与日志脱敏
+- `client/`：管理台 Vite + React 19 + TypeScript 源码（按 `api/`、`components/ui/`、`hooks/`、`features/` 分层）
+- `manage-src/`：公开独立文档页 `/api-docs` 源码
+- `scripts/build-manage-assets.mjs`：整合 Vite 产物、生成公开文档页、OpenAPI 规范与 `public/_headers`
 - [`specs/openapi.json`](./specs/openapi.json)：完整接口契约源
 - [`wrangler.demo.toml`](./wrangler.demo.toml)：Wrangler 配置模板
 
@@ -140,8 +141,12 @@ CREATE TABLE managed_domains (
 CREATE TABLE mail_daily_metrics (
   day TEXT PRIMARY KEY,
   received_total INTEGER NOT NULL DEFAULT 0,
+  deleted_total INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
 );
+
+-- 已有旧库升级时补充 deleted_total 列：
+-- npx wrangler d1 execute mail_db --remote --command "ALTER TABLE mail_daily_metrics ADD COLUMN deleted_total INTEGER NOT NULL DEFAULT 0;"
 
 CREATE TABLE mail_sender_daily_metrics (
   day TEXT NOT NULL,
@@ -277,7 +282,8 @@ npm install -g wrangler@latest
 
 - `npm run dev`：本地开发
 - `npm run dev:scheduled`：本地开发，并通过 `wrangler dev --test-scheduled` 测试 scheduled handler
-- `npm run build:manage`：先检查 Alpine CSP 模板绑定，再生成本地 `public/` 静态产物
+- `npm run build:manage`：使用 Vite 构建 `client/` 管理台，并由 `scripts/build-manage-assets.mjs` 生成公开文档页、指纹资源与 `public/_headers`
+- `npm test`：执行 TypeScript 类型检查、后端核心回归测试、路由与 OpenAPI 一致性检查以及架构边界守卫
 - 管理端 OpenAPI JSON 生成到 `.generated/`，由 Worker 打包并在管理员鉴权后返回；`public/` 只存放公开资源。直接使用 Wrangler 前也须先执行资源构建。
 - HTML CSP 统一定义于 `worker/shared/constants.js`，构建出的 `_headers` 与 Worker 响应共用该策略。
 - 邮件正文支持 HTTPS 外链图片和 `data:` 图片；外链由浏览器直接加载，不经 Worker 代理。`cid:` 内嵌附件图片尚未提供内容映射，仅放行协议不能使其显示。
@@ -343,15 +349,6 @@ npm install -g wrangler@latest
 - `scheduled()` 现在可同时承载两类治理动作：
   - 活表保留清理：按治理设置中的 `retention_enabled / retention_days` 执行，治理表缺失时回退到代码默认值
   - 广告邮件规则清理：按启用的 `mail_cleanup_rules` 批量删除命中邮件
-
-### 现有生产库升级收件地址标签
-
-同一收件地址共享标签，转发邮件使用阅读器显示的解析后地址。标签从空白开始。新 Worker 接管流量后，定时规则即可删除符合条件的原星标邮件，即使旧列仍存在。
-
-1. 通过 D1 控制台逐条运行 `scripts/sql/recipient-tags-precheck.sql` 的只读语句，核对库结构、星标数和各启用规则新增可命中的邮件数。记录 Worker 版本和 D1 Time Travel 书签。
-2. 执行 `npx wrangler d1 execute DB --remote --file scripts/sql/recipient-tags-add.sql`，确认新列、索引和空标签表。该脚本只用于旧库。
-3. 在同一发布窗口部署新 Worker，核对正常收信、取信、管理列表和标签。确认旧版本已退出流量后，执行 `npx wrangler d1 execute DB --remote --file scripts/sql/recipient-tags-drop-star.sql` 删除旧列。两份脚本分别执行。
-4. 检查旧列与索引已移除。若删列后考虑按书签恢复，先确认是否会覆盖切换后写入的数据。
 
 ### 收件箱实时推送
 
