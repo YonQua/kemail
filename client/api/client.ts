@@ -139,29 +139,22 @@ export async function copyToClipboard(text: string): Promise<void> {
   if (!ok) throw new Error('copy_failed')
 }
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
 export function formatDateShort(ds?: string): string {
   if (!ds) return '-'
   const d = new Date(ds)
   if (Number.isNaN(d.getTime())) return '-'
-  const now = new Date()
-  if (d.toDateString() === now.toDateString()) {
-    return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-  }
-  return d.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`
 }
 
 export function formatDateFull(ds?: string): string {
   if (!ds) return '-'
   const d = new Date(ds)
   if (Number.isNaN(d.getTime())) return '-'
-  return d.toLocaleString('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  })
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
 }
 
 export function formatBytes(bytes = 0): string {

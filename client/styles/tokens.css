@@ -85,6 +85,12 @@ button {
   cursor: pointer;
 }
 
+button,
+a,
+[role="button"] {
+  -webkit-tap-highlight-color: transparent;
+}
+
 button:disabled {
   cursor: not-allowed;
   opacity: 0.55;
@@ -122,8 +128,10 @@ button:disabled {
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
-.btn:hover:not(:disabled) {
-  background: var(--bg-hover);
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+  }
 }
 
 .btn-sm {
@@ -144,9 +152,11 @@ button:disabled {
   color: #ffffff;
 }
 
-.btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
 }
 
 .btn-ghost {
@@ -155,9 +165,11 @@ button:disabled {
   color: var(--text-secondary);
 }
 
-.btn-ghost:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+@media (hover: hover) and (pointer: fine) {
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
 }
 
 .btn-danger {
@@ -166,9 +178,11 @@ button:disabled {
   color: var(--danger);
 }
 
-.btn-danger:hover:not(:disabled) {
-  background: var(--danger);
-  color: #ffffff;
+@media (hover: hover) and (pointer: fine) {
+  .btn-danger:hover:not(:disabled) {
+    background: var(--danger);
+    color: #ffffff;
+  }
 }
 
 /* Inputs */

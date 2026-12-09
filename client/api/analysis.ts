@@ -1,16 +1,48 @@
 import { apiFetch } from './client'
 import type { AnalysisSummary, SenderBucket, TrendPoint } from './types'
 
+export interface OpenApiSchema {
+  $ref?: string
+  type?: string | string[]
+  description?: string
+  enum?: unknown[]
+  default?: unknown
+  example?: unknown
+  properties?: Record<string, OpenApiSchema>
+  required?: string[]
+  items?: OpenApiSchema
+}
+
+export interface OpenApiMediaType {
+  schema?: OpenApiSchema
+  example?: unknown
+  examples?: Record<string, { summary?: string; value?: unknown }>
+}
+
 export interface OpenApiOperation {
   summary?: string
   description?: string
   tags?: string[]
-  responses?: Record<string, { description?: string }>
+  requestBody?: {
+    required?: boolean
+    description?: string
+    content?: Record<string, OpenApiMediaType>
+  }
+  responses?: Record<
+    string,
+    {
+      description?: string
+      content?: Record<string, OpenApiMediaType>
+    }
+  >
 }
 
 export interface OpenApiDoc {
   info?: { title?: string; version?: string; description?: string }
   paths?: Record<string, Record<string, OpenApiOperation>>
+  components?: {
+    schemas?: Record<string, OpenApiSchema>
+  }
 }
 
 export function getAnalysisSummary(token: string) {

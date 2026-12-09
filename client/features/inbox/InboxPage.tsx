@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { extractEmailAddress } from '../../api/client'
 import { batchDeleteMessages, deleteMessage, listMessages } from '../../api/messages'
 import type { MailDetail, MailListResponse, MailQuery, MailSummary } from '../../api/types'
 import { ConfirmDialog, useConfirmDialog } from '../../components/ui'
+import { CleanupRuleDialog, EMPTY_RULE_DRAFT, type RuleDraft } from '../governance/CleanupRuleDialog'
 import { useBatchedRead } from '../../hooks/useBatchedRead'
 import { useInboxCatalogs } from '../../hooks/useInboxCatalogs'
 import type { PushStatus } from '../../hooks/useInboxPush'
@@ -49,10 +51,12 @@ export function InboxPage({
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [hasNewMailHint, setHasNewMailHint] = useState(false)
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
   const [searchDialogOpen, setSearchDialogOpen] = useState(false)
   const [tagsDialogOpen, setTagsDialogOpen] = useState(false)
+  const [cleanupRuleDraft, setCleanupRuleDraft] = useState<RuleDraft | null>(null)
 
   const latestIdRef = useRef<number | null>(
     Number.isSafeInteger(initialPage?.latest_id) ? (initialPage?.latest_id as number) : null
@@ -93,29 +97,50 @@ export function InboxPage({
     token,
     initialMail: initialPage?.messages?.[0] || null,
     isReadConfirmed: batchedRead.isConfirmed,
+    onActivated: (mail) => batchedRead.queue(mail.id, Boolean(mail.is_read)),
     onError: (msg) => onNotify(msg, 'error'),
   })
   detailRef.current = mailDetail
 
+  const {
+    activeMail,
+    activeMailRef,
+    detail,
+    loading: detailLoading,
+    loadDetail,
+    clearDetail,
+    hasLoadedDetail,
+    syncActiveSummary,
+    evictCache,
+    patchActiveTags,
+  } = mailDetail
+
   const openMail = useCallback(
     (mail: MailSummary) => {
       setMobileDrawerOpen(true)
-      batchedRead.queue(mail.id, Boolean(mail.is_read))
-      void mailDetail.loadDetail(mail)
+      void loadDetail(mail, { markRead: true })
     },
-    [batchedRead, mailDetail]
+    [loadDetail]
   )
 
   const fetchMails = useCallback(
-    async (targetQuery: MailQuery) => {
+    async (targetQuery: MailQuery, options: { resetOnSwitch?: boolean } = {}) => {
       bgAbortRef.current?.abort()
       latestIdRef.current = null
-      mailDetail.resetCache()
       batchedRead.clearConfirmed()
       setFailed(false)
+      setHasNewMailHint(false)
       setIsRefreshing(true)
       setLoadingMore(false)
       setSelectedIds([])
+      if (options.resetOnSwitch) {
+        setMails([])
+        setServerTotal(0)
+        setNextCursor('')
+        setHasMore(false)
+        clearDetail()
+        setMobileDrawerOpen(false)
+      }
 
       const reqToken = ++requestTokenRef.current
       const fetchId = ++activeFetchIdRef.current
@@ -138,14 +163,19 @@ export function InboxPage({
           latestIdRef.current = data.latest_id as number
         }
 
-        const currentActive = mailDetail.activeMailRef.current
-        const matched = currentActive && list.find((m) => m.id === currentActive.id)
-        const nextToShow = matched || list[0] || null
-        if (!nextToShow) {
-          mailDetail.clearDetail()
-          setMobileDrawerOpen(false)
+        const currentActive = activeMailRef.current
+        const matched = currentActive ? list.find((m) => m.id === currentActive.id) : null
+        if (matched) {
+          if (hasLoadedDetail(matched.id)) {
+            syncActiveSummary(matched)
+          } else {
+            void loadDetail(matched)
+          }
+        } else if (list[0]) {
+          void loadDetail(list[0])
         } else {
-          void mailDetail.loadDetail(nextToShow)
+          clearDetail()
+          setMobileDrawerOpen(false)
         }
       } catch (err) {
         if (reqToken !== requestTokenRef.current) return
@@ -162,7 +192,16 @@ export function InboxPage({
         }
       }
     },
-    [batchedRead, mailDetail, onNotify, token]
+    [
+      activeMailRef,
+      batchedRead,
+      clearDetail,
+      hasLoadedDetail,
+      loadDetail,
+      onNotify,
+      syncActiveSummary,
+      token,
+    ]
   )
 
   const refreshInBackground = useCallback(async () => {
@@ -181,61 +220,72 @@ export function InboxPage({
 
     try {
       const targetQuery = queryRef.current
-      const loadedCount = Math.max(PAGE_SIZE, mailsRef.current.length)
-      let collected: MailSummary[] = []
-      let cursor = ''
-      let latestId: number | undefined
-      let totalCount: number | undefined
-      let lastData: MailListResponse | null = null
+      const isDeepPaged = mailsRef.current.length > PAGE_SIZE
 
-      do {
-        const limit = Math.min(PAGE_SIZE, loadedCount - collected.length)
-        const afterId = cursor ? null : latestIdRef.current
-        const data = await listMessages(
+      if (isDeepPaged) {
+        const probe = await listMessages(
           token,
-          buildListPath(targetQuery, { cursor, limit, afterId, includeTotal: !cursor }),
+          buildListPath(targetQuery, {
+            limit: 1,
+            afterId: latestIdRef.current,
+            includeTotal: false,
+          }),
           { signal: controller.signal }
         )
         if (controller.signal.aborted || reqToken !== requestTokenRef.current) return
-        if (data.unchanged === true) {
-          if (Number.isSafeInteger(data.latest_id)) latestIdRef.current = data.latest_id as number
+        if (probe.unchanged === true) {
+          if (Number.isSafeInteger(probe.latest_id)) latestIdRef.current = probe.latest_id as number
           return
         }
-        if (!Array.isArray(data.messages)) return
-        if (!cursor) {
-          latestId = data.latest_id
-          totalCount = data.page_info?.total_count
+        if (Array.isArray(probe.messages) && probe.messages.length > 0) {
+          if (Number.isSafeInteger(probe.latest_id)) latestIdRef.current = probe.latest_id as number
+          setHasNewMailHint(true)
         }
-        collected = mergeById(collected, data.messages)
-        lastData = data
-        const next = data.page_info?.has_more ? String(data.page_info.next_cursor || '') : ''
-        if (next && next === cursor) return
-        cursor = next
-      } while (cursor && collected.length < loadedCount)
+        return
+      }
 
-      const normalized = collected.map((m) =>
+      const data = await listMessages(
+        token,
+        buildListPath(targetQuery, {
+          limit: PAGE_SIZE,
+          afterId: latestIdRef.current,
+          includeTotal: true,
+        }),
+        { signal: controller.signal }
+      )
+      if (controller.signal.aborted || reqToken !== requestTokenRef.current) return
+      if (data.unchanged === true) {
+        if (Number.isSafeInteger(data.latest_id)) latestIdRef.current = data.latest_id as number
+        return
+      }
+      if (!Array.isArray(data.messages)) return
+
+      const normalized = data.messages.map((m) =>
         batchedRead.isConfirmed(m.id) ? { ...m, is_read: 1 } : m
       )
       const finalList = targetQuery.unread ? normalized.filter((m) => !m.is_read) : normalized
       setMails(finalList)
-      if (Number.isFinite(totalCount)) setServerTotal(Number(totalCount))
-      if (lastData?.page_info) {
-        setNextCursor(String(lastData.page_info.next_cursor || ''))
-        setHasMore(lastData.page_info.has_more === true)
+      setHasNewMailHint(false)
+      if (Number.isFinite(data.page_info?.total_count)) {
+        setServerTotal(Number(data.page_info?.total_count))
       }
-      if (Number.isSafeInteger(latestId)) latestIdRef.current = latestId as number
+      if (data.page_info) {
+        setNextCursor(String(data.page_info.next_cursor || ''))
+        setHasMore(data.page_info.has_more === true)
+      }
+      if (Number.isSafeInteger(data.latest_id)) latestIdRef.current = data.latest_id as number
 
       setSelectedIds((prev) => {
         const visible = new Set(finalList.map((m) => m.id))
         return prev.filter((id) => visible.has(id))
       })
 
-      const activeId = mailDetail.activeMailRef.current?.id
+      const activeId = activeMailRef.current?.id
       if (activeId) {
         const updatedActive = finalList.find((m) => m.id === activeId)
-        if (updatedActive) mailDetail.setActiveMail(updatedActive)
+        if (updatedActive) syncActiveSummary(updatedActive)
       } else if (finalList.length > 0) {
-        void mailDetail.loadDetail(finalList[0])
+        void loadDetail(finalList[0])
       }
     } catch {
       // Background errors retry silently on next tick.
@@ -243,7 +293,7 @@ export function InboxPage({
       clearTimeout(timeout)
       if (bgAbortRef.current === controller) bgAbortRef.current = null
     }
-  }, [active, batchedRead, mailDetail, token])
+  }, [active, activeMailRef, batchedRead, loadDetail, syncActiveSummary, token])
 
   bgRefreshRef.current = refreshInBackground
 
@@ -261,8 +311,9 @@ export function InboxPage({
   const updateQuery = useCallback(
     (patch: Partial<MailQuery>) => {
       const next: MailQuery = { ...queryRef.current, ...patch }
+      queryRef.current = next
       setQuery(next)
-      void fetchMails(next)
+      void fetchMails(next, { resetOnSwitch: true })
     },
     [fetchMails]
   )
@@ -274,9 +325,10 @@ export function InboxPage({
       setMails((prev) =>
         prev.map((m) => (m.recipient_key === recipientKey ? { ...m, tag_ids: tagIds } : m))
       )
-      mailDetail.patchActiveTags(recipientKey, tagIds)
+      patchActiveTags(recipientKey, tagIds)
+      if (busyRef.current.isRefreshing || queryRef.current.tagId) void fetchMails(queryRef.current)
     },
-    [mailDetail]
+    [fetchMails, patchActiveTags]
   )
 
   const handleTagDeleted = useCallback(
@@ -301,9 +353,9 @@ export function InboxPage({
     initializedForTokenRef.current = token
     catalogs.reloadAll()
     if (initialPage?.messages?.[0]) {
-      void mailDetail.loadDetail(initialPage.messages[0])
+      void loadDetail(initialPage.messages[0])
     }
-  }, [catalogs, initialPage, mailDetail, token])
+  }, [catalogs, initialPage, loadDetail, token])
 
   useEffect(() => {
     const wasActive = wasActiveRef.current
@@ -317,7 +369,7 @@ export function InboxPage({
     const nextQuery: MailQuery = { ...DEFAULT_QUERY, sort: q.sort }
     queryRef.current = nextQuery
     setQuery(nextQuery)
-    void fetchMails(nextQuery)
+    void fetchMails(nextQuery, { resetOnSwitch: true })
   }, [active, fetchMails, presetFilters])
 
   useEffect(() => {
@@ -326,7 +378,7 @@ export function InboxPage({
     queryRef.current = nextQuery
     setQuery(nextQuery)
     onPresetConsumed()
-    void fetchMails(nextQuery)
+    void fetchMails(nextQuery, { resetOnSwitch: true })
   }, [fetchMails, onPresetConsumed, presetFilters])
 
   const handleLoadMore = useCallback(async () => {
@@ -376,22 +428,23 @@ export function InboxPage({
             await deleteMessage(token, mail.id)
             requestTokenRef.current += 1
             bgAbortRef.current?.abort()
-            mailDetail.evictCache(mail.id)
+            evictCache(mail.id)
             const currentList = mailsRef.current
             const idx = currentList.findIndex((m) => m.id === mail.id)
             const remaining = currentList.filter((m) => m.id !== mail.id)
             setMails(remaining)
             setSelectedIds((prev) => prev.filter((id) => id !== mail.id))
             setServerTotal((prev) => Math.max(0, prev - 1))
-            if (mailDetail.activeMailRef.current?.id === mail.id) {
+            if (activeMailRef.current?.id === mail.id) {
               const nextMail = remaining[Math.max(0, Math.min(idx, remaining.length - 1))] || null
               if (nextMail) {
-                void mailDetail.loadDetail(nextMail)
+                void loadDetail(nextMail)
               } else {
-                mailDetail.clearDetail()
+                clearDetail()
                 setMobileDrawerOpen(false)
               }
             }
+            if (busyRef.current.isRefreshing) void fetchMails(queryRef.current)
             onStatsDirty()
             onNotify('邮件已删除', 'success')
           } catch {
@@ -400,7 +453,18 @@ export function InboxPage({
         },
       })
     },
-    [canAdmin, confirm, mailDetail, onNotify, onStatsDirty, token]
+    [
+      activeMailRef,
+      canAdmin,
+      clearDetail,
+      confirm,
+      evictCache,
+      fetchMails,
+      loadDetail,
+      onNotify,
+      onStatsDirty,
+      token,
+    ]
   )
 
   const handleBatchDelete = useCallback(() => {
@@ -418,6 +482,7 @@ export function InboxPage({
       onConfirm: async () => {
         try {
           const result = await batchDeleteMessages(token, idsToDelete)
+          idsToDelete.forEach((id) => evictCache(id))
           onStatsDirty()
           onNotify(`已删除 ${result.deleted_count || 0} 封邮件`, 'success')
           void fetchMails(queryRef.current)
@@ -426,7 +491,7 @@ export function InboxPage({
         }
       },
     })
-  }, [canAdmin, confirm, fetchMails, onNotify, onStatsDirty, selectedIds, token])
+  }, [canAdmin, confirm, evictCache, fetchMails, onNotify, onStatsDirty, selectedIds, token])
 
   const handleBatchRead = useCallback(() => {
     if (!canAdmin || selectedIds.length === 0) return
@@ -441,7 +506,7 @@ export function InboxPage({
     (direction: 1 | -1) => {
       const list = mailsRef.current
       if (list.length === 0) return
-      const activeId = mailDetail.activeMailRef.current?.id
+      const activeId = activeMailRef.current?.id
       const currentIdx = activeId ? list.findIndex((m) => m.id === activeId) : -1
       const nextIdx =
         currentIdx === -1
@@ -450,9 +515,12 @@ export function InboxPage({
             : list.length - 1
           : Math.max(0, Math.min(list.length - 1, currentIdx + direction))
       const target = list[nextIdx]
-      if (target && target.id !== activeId) openMail(target)
+      if (target && target.id !== activeId) {
+        setMobileDrawerOpen(true)
+        void loadDetail(target, { debounceMs: 160, markRead: true })
+      }
     },
-    [mailDetail, openMail]
+    [activeMailRef, loadDetail]
   )
 
   const handleToggleSelect = useCallback((id: number) => {
@@ -477,8 +545,9 @@ export function InboxPage({
 
   const handleResetFilters = useCallback(() => {
     const next = { ...DEFAULT_QUERY, sort: queryRef.current.sort }
+    queryRef.current = next
     setQuery(next)
-    void fetchMails(next)
+    void fetchMails(next, { resetOnSwitch: true })
   }, [fetchMails])
 
   const handleOpenSearchDialog = useCallback(() => setSearchDialogOpen(true), [])
@@ -491,6 +560,15 @@ export function InboxPage({
     (field: 'from' | 'to', address: string) => updateQuery({ [field]: address }),
     [updateQuery]
   )
+  const handleCreateCleanupRule = useCallback((mail: MailDetail) => {
+    const storedSender = extractEmailAddress(mail.sender) || mail.sender || ''
+    setCleanupRuleDraft({
+      ...EMPTY_RULE_DRAFT,
+      name: storedSender ? `清理 ${storedSender}` : `清理 ${mail.subject || '指定邮件'}`.slice(0, 48),
+      sender_contains: storedSender,
+    })
+  }, [])
+
   const handleAddTag = useCallback(
     (mailId: number, name: string) => catalogs.addRecipientTag(mailId, name),
     [catalogs]
@@ -506,7 +584,7 @@ export function InboxPage({
     <div className="inbox-workspace">
       <MailList
         mails={mails}
-        activeMailId={mailDetail.activeMail?.id ?? null}
+        activeMailId={activeMail?.id ?? null}
         selectedIds={selectedIds}
         query={query}
         tags={catalogs.tags}
@@ -516,6 +594,7 @@ export function InboxPage({
         isRefreshing={isRefreshing}
         loadingMore={loadingMore}
         failed={failed}
+        hasNewMailHint={hasNewMailHint}
         canAdmin={canAdmin}
         onOpenMail={openMail}
         onToggleSelect={handleToggleSelect}
@@ -533,9 +612,9 @@ export function InboxPage({
       />
 
       <MailReader
-        activeMail={mailDetail.activeMail}
-        detail={mailDetail.detail}
-        loading={mailDetail.loading}
+        activeMail={activeMail}
+        detail={detail}
+        loading={detailLoading}
         mobileOpen={mobileDrawerOpen}
         canAdmin={canAdmin}
         tags={catalogs.tags}
@@ -543,6 +622,7 @@ export function InboxPage({
         onCloseMobile={handleCloseMobile}
         onFilterAddress={handleFilterAddress}
         onDeleteMail={handleDeleteMail}
+        onCreateCleanupRule={canAdmin ? handleCreateCleanupRule : undefined}
         onAddTag={handleAddTag}
         onRemoveTag={handleRemoveTag}
         onNotify={onNotify}
@@ -579,6 +659,19 @@ export function InboxPage({
             })
           }}
           onClose={() => setTagsDialogOpen(false)}
+        />
+      )}
+
+      {cleanupRuleDraft && (
+        <CleanupRuleDialog
+          token={token}
+          initialDraft={cleanupRuleDraft}
+          onSaved={async () => {
+            setCleanupRuleDraft(null)
+            onNotify('清理规则已创建，将在下轮治理或手动执行时生效', 'success')
+          }}
+          onClose={() => setCleanupRuleDraft(null)}
+          onNotify={onNotify}
         />
       )}
 

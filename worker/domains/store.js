@@ -76,7 +76,8 @@ export async function updateManagedDomainsIssuable(env, zoneIds, issuableEnabled
     .run()
 }
 
-export async function syncManagedDomains(env, zones, syncedAt) {
+export async function syncManagedDomains(env, zones, syncedAt, options = {}) {
+  const skipUnchanged = options.mode === 'scheduled'
   const normalizedZones = Array.isArray(zones)
     ? zones
         .map((zone) => ({
@@ -92,7 +93,20 @@ export async function syncManagedDomains(env, zones, syncedAt) {
     throw new ManagedDomainSyncGuardError('Cloudflare 未返回任何 Zone，已中止同步以保护现有域名池')
   }
 
-  const statements = normalizedZones.map((zone) =>
+  const existingById = new Map(existingDomains.map((item) => [item.zone_id, item]))
+  const zonesToWrite = skipUnchanged
+    ? normalizedZones.filter((zone) => {
+        const prev = existingById.get(zone.zone_id)
+        if (!prev) return true
+        return (
+          prev.domain !== zone.domain ||
+          prev.zone_status !== zone.zone_status ||
+          Boolean(prev.sync_error)
+        )
+      })
+    : normalizedZones
+
+  const statements = zonesToWrite.map((zone) =>
     env.DB.prepare(
       `INSERT INTO managed_domains (
         zone_id,
@@ -109,12 +123,20 @@ export async function syncManagedDomains(env, zones, syncedAt) {
         zone_status = excluded.zone_status,
         last_synced_at = excluded.last_synced_at,
         sync_error = excluded.sync_error,
+        updated_at = excluded.updated_at
+      ON CONFLICT(domain) DO UPDATE SET
+        zone_id = excluded.zone_id,
+        zone_status = excluded.zone_status,
+        issuable_enabled = 0,
+        last_synced_at = excluded.last_synced_at,
+        sync_error = excluded.sync_error,
         updated_at = excluded.updated_at`
     ).bind(zone.zone_id, zone.domain, zone.zone_status, syncedAt, '', syncedAt, syncedAt)
   )
 
   const zoneIds = normalizedZones.map((zone) => zone.zone_id)
-  if (zoneIds.length > 0) {
+  const missingMessage = 'Not returned by latest Cloudflare sync'
+  if (!skipUnchanged && zoneIds.length > 0) {
     statements.push(
       env.DB.prepare(
         `UPDATE managed_domains
@@ -124,16 +146,18 @@ export async function syncManagedDomains(env, zones, syncedAt) {
              sync_error = ?,
              updated_at = ?
          WHERE zone_id NOT IN (SELECT value FROM json_each(?))`
-      ).bind('missing', syncedAt, 'Not returned by latest Cloudflare sync', syncedAt, JSON.stringify(zoneIds))
+      ).bind('missing', syncedAt, missingMessage, syncedAt, JSON.stringify(zoneIds))
     )
   }
 
-  if (statements.length > 0) {
-    if (typeof env.DB.batch === 'function') {
-      await env.DB.batch(statements)
-    } else {
-      for (const stmt of statements) await stmt.run()
-    }
+  if (statements.length === 0) {
+    return existingDomains
+  }
+
+  if (typeof env.DB.batch === 'function') {
+    await env.DB.batch(statements)
+  } else {
+    for (const stmt of statements) await stmt.run()
   }
 
   return listManagedDomains(env)

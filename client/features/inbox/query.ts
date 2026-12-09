@@ -29,7 +29,9 @@ export function buildListPath(
   params.set('sort', query.sort)
   if (options.cursor) {
     params.set('cursor', options.cursor)
-    if (options.includeTotal === false) params.set('include_total', '0')
+  }
+  if (options.includeTotal === false) {
+    params.set('include_total', '0')
   }
   if (options.afterId != null) {
     params.set('after_id', String(options.afterId))

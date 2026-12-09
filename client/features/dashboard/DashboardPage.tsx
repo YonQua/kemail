@@ -1,39 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  ArcElement,
-  BarController,
-  BarElement,
-  CategoryScale,
-  Chart,
-  DoughnutController,
-  Legend,
-  LinearScale,
-  Tooltip,
-} from 'chart.js'
 import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { getAnalysisSenders, getAnalysisSummary, getAnalysisTrend } from '../../api/analysis'
 import { ApiError, extractDisplayName, formatDateFull } from '../../api/client'
 import { getGovernanceStatus } from '../../api/governance'
-import { EmptyState } from '../../components/ui'
+import { EmptyState, Skeleton } from '../../components/ui'
 import type {
   AnalysisSummary,
   GovernanceStatus,
   SenderBucket,
   TrendPoint,
 } from '../../api/types'
+import { SENDER_PALETTE, useDashboardCharts } from './useDashboardCharts'
 
-Chart.register(
-  BarController,
-  BarElement,
-  LinearScale,
-  CategoryScale,
-  DoughnutController,
-  ArcElement,
-  Tooltip,
-  Legend
-)
-
-const SENDER_PALETTE = ['#059669', '#2563eb', '#d97706', '#dc2626', '#7c3aed', '#64748b']
 const DAY_RANGES = [7, 14, 30] as const
 type DayRange = (typeof DAY_RANGES)[number]
 
@@ -64,12 +42,11 @@ export function DashboardPage({
   const [loading, setLoading] = useState(false)
   const [migrationRequired, setMigrationRequired] = useState(false)
 
-  const trendCanvasRef = useRef<HTMLCanvasElement | null>(null)
-  const sendersCanvasRef = useRef<HTMLCanvasElement | null>(null)
-  const trendChartRef = useRef<Chart | null>(null)
-  const sendersChartRef = useRef<Chart | null>(null)
+  const requestIdRef = useRef(0)
+  const { trendCanvasRef, sendersCanvasRef } = useDashboardCharts({ trend, senders, theme })
 
   const loadStats = useCallback(async () => {
+    const reqId = ++requestIdRef.current
     setLoading(true)
     try {
       const requests: Array<Promise<unknown>> = [
@@ -87,18 +64,22 @@ export function DashboardPage({
         { senders?: SenderBucket[] },
         { status?: GovernanceStatus } | null | undefined,
       ]
+      if (reqId !== requestIdRef.current) return
       setSummary(summaryRes.summary || null)
       setTrend(trendRes.trend?.series || [])
       setSenders(sendersRes.senders || [])
       setGovernance(govRes?.status || null)
       setMigrationRequired(false)
     } catch (error) {
+      if (reqId !== requestIdRef.current) return
       const isMig =
         (error instanceof ApiError && error.code === 'METRICS_MIGRATION_REQUIRED') ||
         String((error as Error)?.message || '').includes('Metrics tables missing')
       setMigrationRequired(isMig)
-      setTrend([])
-      setSenders([])
+      if (isMig) {
+        setTrend([])
+        setSenders([])
+      }
       onNotify(
         isMig
           ? '数据看板统计尚未迁移，请先按 README 执行 D1 建表 SQL'
@@ -106,7 +87,7 @@ export function DashboardPage({
         'error'
       )
     } finally {
-      setLoading(false)
+      if (reqId === requestIdRef.current) setLoading(false)
     }
   }, [canAdmin, days, onNotify, token])
 
@@ -127,108 +108,11 @@ export function DashboardPage({
     [senders]
   )
 
-  useEffect(() => {
-    const isDark = theme === 'dark'
-    const textColor = isDark ? '#94a3b8' : '#64748b'
-    const gridColor = isDark ? 'rgba(148, 163, 184, 0.12)' : 'rgba(15, 23, 42, 0.07)'
-    const receiveColor = isDark ? '#10b981' : '#059669'
-    const deleteColor = isDark ? '#f87171' : '#ef4444'
-
-    if (trendChartRef.current) {
-      trendChartRef.current.destroy()
-      trendChartRef.current = null
-    }
-    if (trendCanvasRef.current) {
-      trendChartRef.current = new Chart(trendCanvasRef.current, {
-        type: 'bar',
-        data: {
-          labels: trend.map((item) => item.day.slice(5)),
-          datasets: [
-            {
-              label: '每日收件',
-              data: trend.map((item) => Number(item.total || 0)),
-              backgroundColor: isDark ? 'rgba(16, 185, 129, 0.65)' : 'rgba(5, 150, 105, 0.72)',
-              hoverBackgroundColor: receiveColor,
-              borderRadius: 4,
-              maxBarThickness: 18,
-              barPercentage: 0.85,
-              categoryPercentage: 0.72,
-            },
-            {
-              label: '每日删除',
-              data: trend.map((item) => Number(item.deleted || 0)),
-              backgroundColor: isDark ? 'rgba(248, 113, 113, 0.68)' : 'rgba(239, 68, 68, 0.72)',
-              hoverBackgroundColor: deleteColor,
-              borderRadius: 4,
-              maxBarThickness: 18,
-              barPercentage: 0.85,
-              categoryPercentage: 0.72,
-            },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          interaction: { mode: 'index', intersect: false },
-          plugins: {
-            legend: {
-              position: 'top',
-              align: 'end',
-              labels: { color: textColor, boxWidth: 10, boxHeight: 10, font: { size: 12 } },
-            },
-          },
-          scales: {
-            x: { grid: { display: false }, ticks: { color: textColor, font: { size: 11.5 } } },
-            y: {
-              beginAtZero: true,
-              grid: { color: gridColor },
-              ticks: { color: textColor, precision: 0, font: { size: 11.5 } },
-            },
-          },
-        },
-      })
-    }
-
-    if (sendersChartRef.current) {
-      sendersChartRef.current.destroy()
-      sendersChartRef.current = null
-    }
-    if (sendersCanvasRef.current && senders.length > 0) {
-      sendersChartRef.current = new Chart(sendersCanvasRef.current, {
-        type: 'doughnut',
-        data: {
-          labels: senders.map((s) => (s.sender.includes('<') ? extractDisplayName(s.sender) : s.sender)),
-          datasets: [
-            {
-              data: senders.map((s) => s.total),
-              backgroundColor: SENDER_PALETTE,
-              borderWidth: 0,
-            },
-          ],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          cutout: '72%',
-          plugins: {
-            legend: { display: false },
-          },
-        },
-      })
-    }
-
-    return () => {
-      trendChartRef.current?.destroy()
-      trendChartRef.current = null
-      sendersChartRef.current?.destroy()
-      sendersChartRef.current = null
-    }
-  }, [senders, theme, trend])
-
   const totalCleaned = Math.max(
     0,
     Number(summary?.totalReceived || 0) - Number(summary?.currentTotal || 0)
   )
+  const showKpiSkeleton = loading && !summary
 
   return (
     <div className="page-scroll">
@@ -244,7 +128,7 @@ export function DashboardPage({
                   : '收件、清理与来源趋势概览'}
             </p>
           </div>
-          <div className="page-actions">
+          <div className="page-actions dashboard-actions">
             <div className="segmented" role="tablist" aria-label="统计周期">
               {DAY_RANGES.map((range) => (
                 <button
@@ -260,7 +144,7 @@ export function DashboardPage({
               ))}
             </div>
             <button type="button" className="btn" onClick={() => void loadStats()} disabled={loading}>
-              <RefreshCw size={14} />
+              <RefreshCw size={14} className={loading ? 'ui-spin' : undefined} />
               <span>{loading ? '刷新中…' : '刷新统计'}</span>
             </button>
           </div>
@@ -269,36 +153,48 @@ export function DashboardPage({
         <div className="kpi-grid">
           <div className="kpi-card">
             <div className="kpi-label">累计收件</div>
-            <div className="kpi-value tabular">{formatNum(summary?.totalReceived)}</div>
+            <div className="kpi-value tabular">
+              {showKpiSkeleton ? <Skeleton height={28} width="55%" /> : formatNum(summary?.totalReceived)}
+            </div>
           </div>
           <div className="kpi-card">
             <div className="kpi-label">今日收件</div>
             <div className="kpi-value tabular" style={{ color: 'var(--accent-text)' }}>
-              {formatNum(summary?.todayReceived)}
+              {showKpiSkeleton ? <Skeleton height={28} width="45%" /> : formatNum(summary?.todayReceived)}
             </div>
           </div>
           <div className="kpi-card">
             <div className="kpi-label">今日删除</div>
             <div className="kpi-value tabular" style={{ color: 'var(--danger)' }}>
-              {formatNum(summary?.todayDeleted)}
+              {showKpiSkeleton ? <Skeleton height={28} width="45%" /> : formatNum(summary?.todayDeleted)}
             </div>
           </div>
           <div className="kpi-card">
             <div className="kpi-label">近 7 天收件</div>
-            <div className="kpi-value tabular">{formatNum(summary?.last7DaysReceived)}</div>
+            <div className="kpi-value tabular">
+              {showKpiSkeleton ? <Skeleton height={28} width="55%" /> : formatNum(summary?.last7DaysReceived)}
+            </div>
           </div>
           <div className="kpi-card">
             <div className="kpi-label">当前活表 / 未读</div>
             <div className="kpi-value tabular">
-              {formatNum(summary?.currentTotal)}
-              <span style={{ fontSize: 14, fontWeight: 500, color: 'var(--text-muted)', marginLeft: 6 }}>
-                / {formatNum(summary?.unread)} 未读
-              </span>
+              {showKpiSkeleton ? (
+                <Skeleton height={28} width="70%" />
+              ) : (
+                <>
+                  {formatNum(summary?.currentTotal)}
+                  <span style={{ fontSize: 14, fontWeight: 500, color: 'var(--text-muted)', marginLeft: 6 }}>
+                    / {formatNum(summary?.unread)} 未读
+                  </span>
+                </>
+              )}
             </div>
           </div>
           <div className="kpi-card">
             <div className="kpi-label">累计已清理</div>
-            <div className="kpi-value tabular">{formatNum(totalCleaned)}</div>
+            <div className="kpi-value tabular">
+              {showKpiSkeleton ? <Skeleton height={28} width="55%" /> : formatNum(totalCleaned)}
+            </div>
           </div>
         </div>
 

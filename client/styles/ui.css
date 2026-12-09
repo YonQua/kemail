@@ -43,6 +43,37 @@
   animation: ui-spin 0.85s linear infinite;
 }
 
+.ui-search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 240px;
+  min-width: 200px;
+  max-width: 380px;
+}
+
+.ui-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.ui-search-box .input {
+  width: 100%;
+  padding-left: 32px;
+  padding-right: 30px;
+  height: 32px;
+  font-size: 12.5px;
+}
+
+.ui-search-clear {
+  position: absolute;
+  right: 4px;
+  width: 24px;
+  height: 24px;
+}
+
 /* Modal & Responsive Bottom Sheet */
 .ui-modal-backdrop {
   position: fixed;

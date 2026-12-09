@@ -47,7 +47,7 @@ export function AuthGate({
               type={visible ? 'text' : 'password'}
               value={apiKey}
               onChange={(event) => setApiKey(event.target.value)}
-              placeholder="输入 READ_API_KEY 或 ADMIN_API_KEY"
+              placeholder="请输入访问密钥（API Key）"
               autoComplete="current-password"
               autoFocus
             />

@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowRight, RefreshCw, Sparkles } from 'lucide-react'
-import { formatDateFull } from '../../api/client'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { RefreshCw } from 'lucide-react'
 import {
   batchUpdateDomainPolicy,
   createMailbox,
@@ -9,12 +8,35 @@ import {
   updateDomainPolicy,
 } from '../../api/domains'
 import type { GeneratedMailbox, ManagedDomain } from '../../api/types'
-import { CopyButton, TableRowsSkeleton } from '../../components/ui'
+import { SearchInput } from '../../components/ui'
+import { DomainListView } from './DomainListView'
+import { QuickIssueCard } from './QuickIssueCard'
 
 interface DomainsPageProps {
   token: string
   onOpenInboxForAddress: (address: string) => void
   onNotify: (message: string, tone?: 'success' | 'error') => void
+}
+
+function summarizeDomainSyncDiff(
+  prevList: ManagedDomain[],
+  nextList: ManagedDomain[]
+): string {
+  const prevById = new Map(prevList.map((d) => [d.zone_id, d]))
+  const validIds = new Set(nextList.map((d) => d.zone_id))
+  let added = 0
+  let statusChanged = 0
+  for (const item of nextList) {
+    const prev = prevById.get(item.zone_id)
+    if (!prev) added += 1
+    else if (prev.zone_status !== item.zone_status) statusChanged += 1
+  }
+  const removed = [...prevById.keys()].filter((id) => !validIds.has(id)).length
+  const parts: string[] = []
+  if (added > 0) parts.push(`新增 ${added} 个`)
+  if (removed > 0) parts.push(`移除 ${removed} 个`)
+  if (statusChanged > 0) parts.push(`状态变更 ${statusChanged} 个`)
+  return parts.length > 0 ? `（${parts.join('，')}）` : '（无新增或状态变化）'
 }
 
 export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsPageProps) {
@@ -25,25 +47,45 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<'all' | 'enabled' | 'disabled'>('all')
   const [selectedZoneIds, setSelectedZoneIds] = useState<string[]>([])
+  const [togglingZoneIds, setTogglingZoneIds] = useState<Set<string>>(() => new Set())
+  const requestIdRef = useRef(0)
+  const loadIdRef = useRef(0)
 
   const [generating, setGenerating] = useState(false)
   const [generated, setGenerated] = useState<GeneratedMailbox | null>(null)
 
   const loadDomains = useCallback(async () => {
+    const reqId = ++requestIdRef.current
+    const loadId = ++loadIdRef.current
     setLoading(true)
     try {
       const data = await listManagedDomains(token)
-      setDomains(data.domains || [])
+      if (reqId !== requestIdRef.current) return
+      const nextDomains = data.domains || []
+      setDomains(nextDomains)
+      const validIds = new Set(nextDomains.map((d) => d.zone_id))
+      setSelectedZoneIds((prev) => prev.filter((id) => validIds.has(id)))
     } catch (err) {
+      if (reqId !== requestIdRef.current) return
       onNotify(`域名池加载失败: ${(err as Error).message}`, 'error')
     } finally {
-      setLoading(false)
+      if (loadId === loadIdRef.current) setLoading(false)
     }
   }, [onNotify, token])
 
   useEffect(() => {
     void loadDomains()
   }, [loadDomains])
+
+  const enabledCount = useMemo(
+    () => domains.filter((d) => Boolean(d.issuable_enabled)).length,
+    [domains]
+  )
+  const issuableActiveCount = useMemo(
+    () => domains.filter((d) => Boolean(d.issuable_enabled) && d.zone_status === 'active').length,
+    [domains]
+  )
+  const disabledCount = domains.length - enabledCount
 
   const filteredDomains = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -58,12 +100,23 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
   }, [domains, filter, search])
 
   const handleSync = async () => {
+    const reqId = ++requestIdRef.current
+    const snapshot = domains
     setSyncing(true)
     try {
       const data = await syncManagedDomains(token)
-      setDomains(data.domains || [])
-      onNotify(`域名同步完成，共 ${data.synced_count || 0} 个 Zone`, 'success')
+      if (reqId !== requestIdRef.current) return
+      const nextDomains = data.domains || []
+      setDomains(nextDomains)
+      const validIds = new Set(nextDomains.map((d) => d.zone_id))
+      setSelectedZoneIds((prev) => prev.filter((id) => validIds.has(id)))
+      const diffSuffix = summarizeDomainSyncDiff(snapshot, nextDomains)
+      onNotify(
+        `域名同步完成，共 ${data.synced_count ?? nextDomains.length} 个 Zone${diffSuffix}`,
+        'success'
+      )
     } catch (err) {
+      if (reqId !== requestIdRef.current) return
       onNotify(`域名同步失败: ${(err as Error).message}`, 'error')
     } finally {
       setSyncing(false)
@@ -71,7 +124,10 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
   }
 
   const handleToggleSingle = async (domain: ManagedDomain) => {
+    if (togglingZoneIds.has(domain.zone_id)) return
     const next = domain.issuable_enabled ? 0 : 1
+    requestIdRef.current += 1
+    setTogglingZoneIds((prev) => new Set(prev).add(domain.zone_id))
     try {
       const data = await updateDomainPolicy(token, domain.zone_id, {
         issuable_enabled: next,
@@ -81,18 +137,29 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
         setDomains((prev) =>
           prev.map((item) => (item.zone_id === data.domain!.zone_id ? data.domain! : item))
         )
+        onNotify(`${domain.domain} 已${next ? '启用发放' : '停用发放'}`, 'success')
       }
     } catch (err) {
       onNotify(`更新失败: ${(err as Error).message}`, 'error')
+    } finally {
+      setTogglingZoneIds((prev) => {
+        const nextSet = new Set(prev)
+        nextSet.delete(domain.zone_id)
+        return nextSet
+      })
     }
   }
 
   const handleBatchToggle = async (issuableEnabled: 0 | 1) => {
     if (!selectedZoneIds.length) return
+    requestIdRef.current += 1
     setBatchUpdating(true)
     try {
       await batchUpdateDomainPolicy(token, selectedZoneIds, issuableEnabled)
-      onNotify(`已批量${issuableEnabled ? '启用' : '停用'} ${selectedZoneIds.length} 个域名`, 'success')
+      onNotify(
+        `已批量${issuableEnabled ? '启用' : '停用'} ${selectedZoneIds.length} 个域名的发放策略`,
+        'success'
+      )
       setSelectedZoneIds([])
       await loadDomains()
     } catch (err) {
@@ -108,6 +175,7 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
       const data = await createMailbox(token)
       if (data.mailbox) {
         setGenerated(data.mailbox)
+        onNotify('测试邮箱已生成', 'success')
       }
     } catch (err) {
       onNotify(`生成地址失败: ${(err as Error).message}`, 'error')
@@ -116,7 +184,7 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
     }
   }
 
-  const selectedSet = new Set(selectedZoneIds)
+  const selectedSet = useMemo(() => new Set(selectedZoneIds), [selectedZoneIds])
   const allVisibleSelected =
     filteredDomains.length > 0 && filteredDomains.every((d) => selectedSet.has(d.zone_id))
 
@@ -126,189 +194,132 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
         <div className="page-header">
           <div>
             <h2>域名池管理</h2>
-            <p>管理 Cloudflare Zone 发放状态，并一键生成测试邮箱地址。</p>
+            <p>每小时更新 Cloudflare 返回的 Zone 状态。手动同步会停用列表中缺失的域名。</p>
           </div>
           <div className="page-actions">
-            <button type="button" className="btn" onClick={() => void loadDomains()} disabled={loading}>
-              <RefreshCw size={14} />
-              <span>刷新</span>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => void loadDomains()}
+              disabled={loading || syncing}
+            >
+              <RefreshCw size={14} className={loading ? 'ui-spin' : undefined} />
+              <span>{loading ? '刷新中…' : '刷新'}</span>
             </button>
-            <button type="button" className="btn btn-primary" onClick={() => void handleSync()} disabled={syncing}>
-              <RefreshCw size={14} />
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => void handleSync()}
+              disabled={syncing || loading}
+            >
+              <RefreshCw size={14} className={syncing ? 'ui-spin' : undefined} />
               <span>{syncing ? '同步中…' : '同步 Cloudflare 域名'}</span>
             </button>
           </div>
         </div>
 
-        <div className="card">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-            <div>
-              <h3 className="card-title" style={{ marginBottom: 4 }}>快速发号</h3>
-              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)' }}>
-                从当前已启用且处于 active 状态的域名池随机生成临时邮箱地址。
-              </p>
-            </div>
-            <button type="button" className="btn btn-primary" onClick={() => void handleGenerateAddress()} disabled={generating}>
-              <Sparkles size={14} />
-              <span>{generating ? '生成中…' : '生成测试邮箱'}</span>
+        <QuickIssueCard
+          enabledCount={issuableActiveCount}
+          generating={generating}
+          generated={generated}
+          onGenerate={() => void handleGenerateAddress()}
+          onOpenInboxForAddress={onOpenInboxForAddress}
+          onNotify={onNotify}
+        />
+
+        <div className="domains-toolbar">
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="搜索域名或 Zone ID…"
+          />
+          <div className="segmented" role="tablist" aria-label="域名发放状态筛选">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'all'}
+              className={filter === 'all' ? 'active' : ''}
+              onClick={() => setFilter('all')}
+            >
+              全部 ({domains.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'enabled'}
+              className={filter === 'enabled' ? 'active' : ''}
+              onClick={() => setFilter('enabled')}
+            >
+              已启用 ({enabledCount})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filter === 'disabled'}
+              className={filter === 'disabled' ? 'active' : ''}
+              onClick={() => setFilter('disabled')}
+            >
+              已停用 ({disabledCount})
             </button>
           </div>
-
-          {generated && (
-            <div
-              style={{
-                marginTop: 14,
-                padding: '12px 14px',
-                borderRadius: 'var(--radius-sm)',
-                background: 'var(--bg-active)',
-                border: '1px solid var(--accent-soft)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-                flexWrap: 'wrap',
-              }}
-            >
-              <span className="mono" style={{ fontSize: 14.5, fontWeight: 600 }}>
-                {generated.address}
-              </span>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <CopyButton
-                  value={generated.address}
-                  label="复制地址"
-                  onCopied={() => onNotify('邮箱地址已复制', 'success')}
-                  onError={() => onNotify('复制失败', 'error')}
-                />
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => onOpenInboxForAddress(generated.address)}
-                >
-                  <span>在收件箱查看</span>
-                  <ArrowRight size={13} />
-                </button>
-              </div>
-            </div>
-          )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <input
-              className="input"
-              style={{ width: 220 }}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="搜索域名或 Zone ID…"
-            />
-            <div className="segmented">
-              <button type="button" className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>
-                全部 ({domains.length})
+        {selectedZoneIds.length > 0 && (
+          <div className="domains-batch-bar">
+            <span className="tabular" style={{ fontSize: 13, fontWeight: 500 }}>
+              已选择 {selectedZoneIds.length} 个域名
+            </span>
+            <div className="domains-batch-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={batchUpdating}
+                onClick={() => void handleBatchToggle(1)}
+              >
+                {batchUpdating ? '更新中…' : '批量启用发放'}
               </button>
-              <button type="button" className={filter === 'enabled' ? 'active' : ''} onClick={() => setFilter('enabled')}>
-                已启用 ({domains.filter((d) => d.issuable_enabled).length})
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={batchUpdating}
+                onClick={() => void handleBatchToggle(0)}
+              >
+                {batchUpdating ? '更新中…' : '批量停用发放'}
               </button>
-              <button type="button" className={filter === 'disabled' ? 'active' : ''} onClick={() => setFilter('disabled')}>
-                未启用 ({domains.filter((d) => !d.issuable_enabled).length})
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={batchUpdating}
+                onClick={() => setSelectedZoneIds([])}
+              >
+                取消选择
               </button>
             </div>
           </div>
+        )}
 
-          {selectedZoneIds.length > 0 && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span className="tabular" style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-                已选 {selectedZoneIds.length} 项
-              </span>
-              <button type="button" className="btn btn-primary btn-sm" disabled={batchUpdating} onClick={() => void handleBatchToggle(1)}>
-                批量启用
-              </button>
-              <button type="button" className="btn btn-danger btn-sm" disabled={batchUpdating} onClick={() => void handleBatchToggle(0)}>
-                批量停用
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th style={{ width: 36 }}>
-                  <input
-                    type="checkbox"
-                    checked={allVisibleSelected}
-                    onChange={() => {
-                      if (allVisibleSelected) {
-                        setSelectedZoneIds([])
-                      } else {
-                        setSelectedZoneIds(filteredDomains.map((d) => d.zone_id))
-                      }
-                    }}
-                    aria-label="全选可见域名"
-                  />
-                </th>
-                <th>域名</th>
-                <th>Zone 状态</th>
-                <th>发放策略</th>
-                <th>最近同步</th>
-                <th style={{ textAlign: 'right' }}>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading && filteredDomains.length === 0 ? (
-                <TableRowsSkeleton rows={5} columns={6} />
-              ) : filteredDomains.length === 0 ? (
-                <tr>
-                  <td colSpan={6} style={{ textAlign: 'center', padding: 32, color: 'var(--text-muted)' }}>
-                    暂无匹配的域名记录
-                  </td>
-                </tr>
-              ) : (
-                filteredDomains.map((domain) => (
-                  <tr key={domain.zone_id}>
-                    <td>
-                      <input
-                        type="checkbox"
-                        checked={selectedSet.has(domain.zone_id)}
-                        onChange={() =>
-                          setSelectedZoneIds((prev) =>
-                            prev.includes(domain.zone_id)
-                              ? prev.filter((id) => id !== domain.zone_id)
-                              : [...prev, domain.zone_id]
-                          )
-                        }
-                        aria-label={`选择 ${domain.domain}`}
-                      />
-                    </td>
-                    <td className="mono" style={{ fontWeight: 500 }}>{domain.domain}</td>
-                    <td>
-                      <span className={`chip ${domain.zone_status === 'active' ? 'chip-green' : 'chip-neutral'}`}>
-                        {domain.zone_status || 'unknown'}
-                      </span>
-                    </td>
-                    <td>
-                      <span className={`chip ${domain.issuable_enabled ? 'chip-green' : 'chip-neutral'}`}>
-                        {domain.issuable_enabled ? '已启用发放' : '未启用'}
-                      </span>
-                    </td>
-                    <td className="tabular" style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                      {domain.last_synced_at ? formatDateFull(domain.last_synced_at) : '未同步'}
-                    </td>
-                    <td style={{ textAlign: 'right' }}>
-                      <button
-                        type="button"
-                        className={`btn btn-sm ${domain.issuable_enabled ? 'btn-danger' : 'btn-primary'}`}
-                        onClick={() => void handleToggleSingle(domain)}
-                      >
-                        {domain.issuable_enabled ? '停用发放' : '启用发放'}
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+        <DomainListView
+          domains={filteredDomains}
+          loading={loading}
+          hasActiveFilter={search.trim() !== '' || filter !== 'all'}
+          selectedSet={selectedSet}
+          allVisibleSelected={allVisibleSelected}
+          togglingZoneIds={togglingZoneIds}
+          batchUpdating={batchUpdating}
+          onToggleSelectAll={() =>
+            setSelectedZoneIds(allVisibleSelected ? [] : filteredDomains.map((d) => d.zone_id))
+          }
+          onToggleSelectOne={(zoneId) =>
+            setSelectedZoneIds((prev) =>
+              prev.includes(zoneId) ? prev.filter((id) => id !== zoneId) : [...prev, zoneId]
+            )
+          }
+          onToggleSingle={(domain) => void handleToggleSingle(domain)}
+          onClearFilters={() => {
+            setSearch('')
+            setFilter('all')
+          }}
+        />
       </div>
     </div>
   )

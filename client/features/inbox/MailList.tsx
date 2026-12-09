@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import {
   CheckCheck,
   Filter,
@@ -25,6 +25,7 @@ interface MailListProps {
   isRefreshing: boolean
   loadingMore: boolean
   failed: boolean
+  hasNewMailHint: boolean
   canAdmin: boolean
   onOpenMail: (mail: MailSummary) => void
   onToggleSelect: (id: number) => void
@@ -53,6 +54,7 @@ export const MailList = memo(function MailList({
   isRefreshing,
   loadingMore,
   failed,
+  hasNewMailHint,
   canAdmin,
   onOpenMail,
   onToggleSelect,
@@ -69,9 +71,44 @@ export const MailList = memo(function MailList({
   onKeyNavigate,
 }: MailListProps) {
   const [keywordDraft, setKeywordDraft] = useState(query.query)
+  const [keyboardNavMode, setKeyboardNavMode] = useState(false)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const loadMoreSentinelRef = useRef<HTMLButtonElement | null>(null)
+  const keyboardNavRef = useRef(false)
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
+  const loadMoreStateRef = useRef({ hasMore, loadingMore, isRefreshing, onLoadMore })
+  loadMoreStateRef.current = { hasMore, loadingMore, isRefreshing, onLoadMore }
+
   useEffect(() => {
     setKeywordDraft(query.query)
   }, [query.query])
+
+  useEffect(() => {
+    if (!keyboardNavRef.current) return
+    keyboardNavRef.current = false
+    if (!activeMailId || !scrollContainerRef.current) return
+    const activeEl = scrollContainerRef.current.querySelector<HTMLElement>('.mail-card.active')
+    activeEl?.scrollIntoView({ block: 'nearest' })
+  }, [activeMailId])
+
+  useEffect(() => {
+    const root = scrollContainerRef.current
+    const sentinel = loadMoreSentinelRef.current
+    if (!root || !sentinel || !hasMore || typeof IntersectionObserver === 'undefined') return
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return
+        const state = loadMoreStateRef.current
+        if (state.hasMore && !state.loadingMore && !state.isRefreshing) {
+          state.onLoadMore()
+        }
+      },
+      { root, rootMargin: '0px 0px 120px 0px' }
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [hasMore])
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
   const allSelected = mails.length > 0 && mails.every((m) => selectedSet.has(m.id))
   const someSelected = selectedIds.length > 0 && !allSelected
@@ -98,6 +135,8 @@ export const MailList = memo(function MailList({
     const target = event.target as HTMLElement
     if (target.closest('input, select, textarea, button, a')) return
     event.preventDefault()
+    keyboardNavRef.current = true
+    setKeyboardNavMode(true)
     onKeyNavigate(event.key === 'ArrowDown' ? 1 : -1)
   }
 
@@ -105,6 +144,9 @@ export const MailList = memo(function MailList({
 
   return (
     <section className="mail-list-pane" aria-label="邮件列表" onKeyDown={handleListKeyDown}>
+      <div className="pane-title-bar">
+        <h2 className="pane-title">收件箱</h2>
+      </div>
       <div className="pane-header">
         <form className="search-row" onSubmit={handleKeywordSubmit}>
           <div className="search-box">
@@ -113,7 +155,7 @@ export const MailList = memo(function MailList({
               className="input"
               value={keywordDraft}
               onChange={(e) => setKeywordDraft(e.target.value)}
-              placeholder="搜索主题、发件人、正文…"
+              placeholder="搜索主题、发件人、收件人…"
               aria-label="搜索邮件"
             />
             {(keywordDraft || query.query) && (
@@ -142,13 +184,13 @@ export const MailList = memo(function MailList({
           </button>
           <button
             type="button"
-            className="btn btn-icon"
+            className={`btn btn-icon${hasNewMailHint ? ' has-new-mail' : ''}`}
             onClick={onRefresh}
             disabled={isRefreshing}
-            title="刷新列表"
-            aria-label="刷新列表"
+            title={hasNewMailHint ? '有新邮件，点击刷新列表' : '刷新列表'}
+            aria-label={hasNewMailHint ? '有新邮件，点击刷新列表' : '刷新列表'}
           >
-            <RefreshCw size={15} />
+            <RefreshCw size={15} className={isRefreshing ? 'ui-spin' : undefined} />
           </button>
         </form>
 
@@ -304,7 +346,26 @@ export const MailList = memo(function MailList({
         </div>
       )}
 
-      <div className="mail-list-scroll" tabIndex={0}>
+      <div
+        ref={scrollContainerRef}
+        className={`mail-list-scroll${keyboardNavMode ? ' keyboard-nav' : ''}`}
+        tabIndex={0}
+        onPointerDown={(event) => {
+          lastPointerRef.current = { x: event.clientX, y: event.clientY }
+          if (keyboardNavMode) setKeyboardNavMode(false)
+        }}
+        onPointerMove={(event) => {
+          const prev = lastPointerRef.current
+          if (!prev) {
+            lastPointerRef.current = { x: event.clientX, y: event.clientY }
+            return
+          }
+          if (Math.abs(event.clientX - prev.x) > 3 || Math.abs(event.clientY - prev.y) > 3) {
+            lastPointerRef.current = { x: event.clientX, y: event.clientY }
+            if (keyboardNavMode) setKeyboardNavMode(false)
+          }
+        }}
+      >
         {mails.length === 0 ? (
           isRefreshing ? (
             <MailListSkeleton count={7} />
@@ -355,17 +416,18 @@ export const MailList = memo(function MailList({
               />
             ))}
 
-            {hasMore && (
-              <div className="load-more-wrap">
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={onLoadMore}
-                  disabled={loadingMore || isRefreshing}
-                >
-                  {loadingMore ? '加载中…' : '加载更多邮件'}
-                </button>
-              </div>
+            {hasMore ? (
+              <button
+                ref={loadMoreSentinelRef}
+                type="button"
+                className="load-more-indicator"
+                disabled={loadingMore || isRefreshing}
+                onClick={onLoadMore}
+              >
+                {loadingMore ? '正在加载更多…' : '加载更多邮件'}
+              </button>
+            ) : (
+              <div className="load-more-indicator done">已加载全部邮件</div>
             )}
           </>
         )}

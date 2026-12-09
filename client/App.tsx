@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { Mail, RefreshCw } from 'lucide-react'
 import {
   clearStoredAuthTokens,
   isCredentialRejectedError,
@@ -27,6 +28,8 @@ const DocsPage = lazy(() =>
 )
 
 const THEME_STORAGE_KEY = 'kemail.console.theme'
+const TAB_STORAGE_KEY = 'kemail.console.tab'
+const VALID_TABS = new Set<TabId>(['inbox', 'dashboard', 'domains', 'governance', 'docs'])
 
 function getInitialTheme(): 'light' | 'dark' {
   try {
@@ -36,6 +39,16 @@ function getInitialTheme(): 'light' | 'dark' {
     // ignore
   }
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
+function getInitialTab(): TabId {
+  try {
+    const saved = window.sessionStorage.getItem(TAB_STORAGE_KEY) as TabId | null
+    if (saved && VALID_TABS.has(saved)) return saved
+  } catch {
+    // ignore
+  }
+  return 'inbox'
 }
 
 function PageFallback() {
@@ -48,10 +61,11 @@ export function App() {
   const [authorized, setAuthorized] = useState(false)
   const [canAdmin, setCanAdmin] = useState(false)
   const [authLoading, setAuthLoading] = useState(Boolean(initialAuth?.token))
+  const [restoringSession, setRestoringSession] = useState(Boolean(initialAuth?.token))
   const [authError, setAuthError] = useState('')
   const [initialPage, setInitialPage] = useState<MailListResponse | null>(null)
 
-  const [activeTab, setActiveTab] = useState<TabId>('inbox')
+  const [activeTab, setActiveTab] = useState<TabId>(getInitialTab)
   const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme)
   const [notices, setNotices] = useState<Notice[]>([])
   const [pushStatus, setPushStatus] = useState<PushStatus>('disconnected')
@@ -71,6 +85,14 @@ export function App() {
     }
   }, [theme])
 
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(TAB_STORAGE_KEY, activeTab)
+    } catch {
+      // ignore
+    }
+  }, [activeTab])
+
   const notify = useCallback((message: string, tone: 'success' | 'error' = 'error') => {
     const text = message.trim()
     if (!text) return
@@ -86,6 +108,7 @@ export function App() {
       const trimmed = rawKey.trim()
       if (!trimmed) {
         if (!options.restore) setAuthError('请输入 API Key')
+        setRestoringSession(false)
         return
       }
       const gen = ++authGenRef.current
@@ -94,8 +117,12 @@ export function App() {
       try {
         const data = await listMessages(trimmed, '/api/admin/messages?limit=50&sort=desc')
         if (gen !== authGenRef.current) return
+        const isAdmin = Boolean(data?.permissions?.admin)
         setToken(trimmed)
-        setCanAdmin(Boolean(data?.permissions?.admin))
+        setCanAdmin(isAdmin)
+        if (!isAdmin) {
+          setActiveTab((prev) => (prev === 'domains' || prev === 'governance' ? 'inbox' : prev))
+        }
         setInitialPage(data)
         setAuthorized(true)
         if (!options.restore) {
@@ -119,7 +146,10 @@ export function App() {
           )
         }
       } finally {
-        if (gen === authGenRef.current) setAuthLoading(false)
+        if (gen === authGenRef.current) {
+          setAuthLoading(false)
+          setRestoringSession(false)
+        }
       }
     },
     []
@@ -135,6 +165,7 @@ export function App() {
     authGenRef.current += 1
     clearStoredAuthTokens()
     setAuthorized(false)
+    setRestoringSession(false)
     setToken('')
     setCanAdmin(false)
     setInitialPage(null)
@@ -145,6 +176,21 @@ export function App() {
   }
 
   if (!authorized) {
+    if (restoringSession) {
+      return (
+        <div className="session-restore-screen" role="status" aria-live="polite">
+          <div className="session-restore-inner">
+            <div className="brand-mark" aria-hidden="true">
+              <Mail size={18} />
+            </div>
+            <div className="session-restore-text">
+              <RefreshCw size={14} className="ui-spin" aria-hidden="true" />
+              <span>正在恢复会话…</span>
+            </div>
+          </div>
+        </div>
+      )
+    }
     return (
       <AuthGate
         loading={authLoading}

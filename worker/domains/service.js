@@ -48,10 +48,10 @@ function normalizeZoneIdList(value) {
   )
 }
 
-export async function syncDomainPool(env, now = new Date()) {
+export async function syncDomainPool(env, now = new Date(), options = {}) {
   const syncedAt = now.toISOString()
   const zones = await listCloudflareZones(env)
-  const domains = await syncManagedDomains(env, zones, syncedAt)
+  const domains = await syncManagedDomains(env, zones, syncedAt, options)
   return {
     synced_count: zones.length,
     synced_at: syncedAt,

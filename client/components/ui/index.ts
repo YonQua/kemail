@@ -15,3 +15,4 @@ export {
 } from './Skeleton'
 export { EmptyState, type EmptyStateProps } from './EmptyState'
 export { CopyButton, type CopyButtonProps } from './CopyButton'
+export { SearchInput, type SearchInputProps } from './SearchInput'

@@ -206,7 +206,7 @@ export async function handleAdminMessageListRequest({ env, url, role }) {
   if (afterId !== null && (rawCursor !== null || !/^\d+$/.test(rawAfterId) || !Number.isSafeInteger(afterId))) {
     return jsonResponse({ ok: false, error: 'Invalid after_id' }, 400)
   }
-  const includeTotal = !(cursor && url.searchParams.get('include_total') === '0')
+  const includeTotal = url.searchParams.get('include_total') !== '0'
 
   try {
     const filters = { address, ...originals.filters, sender, from, to, subject, query, unread, tagId, recipientDomain, start, end }

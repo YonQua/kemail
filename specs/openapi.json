@@ -80,7 +80,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "API Key",
-        "description": "统一使用 Authorization: Bearer <TOKEN>。READ_API_KEY 用于只读，CONSUME_API_KEY 可通过 next 标记已读或删除，ADMIN_API_KEY 额外允许后台写入和原始 MIME。三者均可查域名和发号。"
+        "description": "统一使用 Authorization: Bearer <TOKEN>。只读密钥用于只读查询，消费密钥可通过 next 标记已读或删除，管理员密钥额外允许后台写入和原始 MIME。三者均可查域名和发号。"
       }
     },
     "schemas": {
@@ -1806,7 +1806,7 @@
           "external-core"
         ],
         "summary": "消费下一封邮件",
-        "description": "按 from、to、address、sender_contains、original_sender、original_recipient 筛选下一封邮件，至少提供一个条件，多个条件取交集。READ_API_KEY 仅可使用 effect=none。标记已读和删除需要 CONSUME_API_KEY 或 ADMIN_API_KEY。include_source=true 仅管理员可用。",
+        "description": "按 from、to、address、sender_contains、original_sender、original_recipient 筛选下一封邮件，至少提供一个条件，多个条件取交集。只读密钥仅可使用 effect=none，标记已读和删除需要消费密钥或管理员密钥，include_source=true 仅管理员可用。",
         "security": [
           {
             "BearerAuth": []
@@ -2176,7 +2176,7 @@
           {
             "name": "include_total",
             "in": "query",
-            "description": "续页传 0 跳过总数统计，响应不含 page_info.total_count。默认返回总数。",
+            "description": "传 0 跳过总数统计，响应不含 page_info.total_count。默认返回总数。",
             "schema": {
               "type": "integer",
               "enum": [

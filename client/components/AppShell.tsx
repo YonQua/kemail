@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   BarChart3,
   BookOpen,
@@ -6,6 +6,7 @@ import {
   Inbox,
   LogOut,
   Mail,
+  Menu,
   Moon,
   ShieldCheck,
   Sun,
@@ -46,6 +47,11 @@ export function AppShell({
   onDismissNotice,
   children,
 }: AppShellProps) {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuCloseRef = useRef<HTMLButtonElement | null>(null)
+  const prevMenuOpenRef = useRef(false)
+
   const navItems: Array<{ id: TabId; label: string; icon: ReactNode; adminOnly?: boolean }> = [
     { id: 'inbox', label: '收件箱', icon: <Inbox size={16} /> },
     { id: 'dashboard', label: '数据看板', icon: <BarChart3 size={16} /> },
@@ -54,9 +60,80 @@ export function AppShell({
     { id: 'docs', label: '文档中心', icon: <BookOpen size={16} /> },
   ]
 
+  const visibleNavItems = navItems.filter((item) => !item.adminOnly || canAdmin)
+  const activeLabel = visibleNavItems.find((item) => item.id === activeTab)?.label || 'kemail'
+
+  useEffect(() => {
+    const wasOpen = prevMenuOpenRef.current
+    prevMenuOpenRef.current = mobileMenuOpen
+    if (mobileMenuOpen) {
+      menuCloseRef.current?.focus()
+    } else if (wasOpen) {
+      menuTriggerRef.current?.focus()
+    }
+    if (!mobileMenuOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileMenuOpen(false)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [mobileMenuOpen])
+
+  const handleSelectNav = (tab: TabId) => {
+    onSelectTab(tab)
+    setMobileMenuOpen(false)
+  }
+
   return (
     <div className="app-shell">
-      <aside className="sidebar" aria-label="主导航">
+      <header className="mobile-topbar">
+        <div className="mobile-topbar-left">
+          <button
+            ref={menuTriggerRef}
+            type="button"
+            className="btn btn-ghost btn-icon"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="打开导航菜单"
+            aria-expanded={mobileMenuOpen}
+          >
+            <Menu size={18} />
+          </button>
+          <div className="brand-mark mobile-brand-mark" aria-hidden="true">
+            <Mail size={14} />
+          </div>
+          <span className="mobile-topbar-title">{activeLabel}</span>
+        </div>
+
+        <div className="mobile-topbar-right">
+          <span
+            className={`status-dot ${pushStatus}`}
+            title={PUSH_LABELS[pushStatus]}
+            aria-label={PUSH_LABELS[pushStatus]}
+          />
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon"
+            onClick={onToggleTheme}
+            title={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
+            aria-label={theme === 'dark' ? '切换浅色模式' : '切换深色模式'}
+          >
+            {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
+        </div>
+      </header>
+
+      {mobileMenuOpen && (
+        <div
+          className="mobile-nav-backdrop"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      <aside
+        className={`sidebar${mobileMenuOpen ? ' mobile-open' : ''}`}
+        aria-label="主导航"
+      >
         <div className="sidebar-brand">
           <div className="brand-mark" aria-hidden="true">
             <Mail size={16} />
@@ -65,23 +142,30 @@ export function AppShell({
             <div className="sidebar-brand-title">kemail</div>
             <div className="sidebar-brand-role">{canAdmin ? '管理员会话' : '只读会话'}</div>
           </div>
+          <button
+            ref={menuCloseRef}
+            type="button"
+            className="btn btn-ghost btn-icon mobile-drawer-close"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="关闭导航菜单"
+          >
+            <X size={16} />
+          </button>
         </div>
 
         <nav className="sidebar-nav">
-          {navItems
-            .filter((item) => !item.adminOnly || canAdmin)
-            .map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className={`nav-item${activeTab === item.id ? ' active' : ''}`}
-                onClick={() => onSelectTab(item.id)}
-                aria-current={activeTab === item.id ? 'page' : undefined}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </button>
-            ))}
+          {visibleNavItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`nav-item${activeTab === item.id ? ' active' : ''}`}
+              onClick={() => handleSelectNav(item.id)}
+              aria-current={activeTab === item.id ? 'page' : undefined}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+            </button>
+          ))}
         </nav>
 
         <div className="sidebar-footer">
@@ -104,7 +188,10 @@ export function AppShell({
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={onLogout}
+              onClick={() => {
+                setMobileMenuOpen(false)
+                onLogout()
+              }}
               title="退出登录"
               aria-label="退出登录"
             >

@@ -32,9 +32,11 @@ export function getGovernanceStatus(token: string) {
 }
 
 export function runRetentionCleanup(token: string) {
-  return apiFetch<{ deleted_count?: number }>(token, '/api/admin/governance/retention/run', {
-    method: 'POST',
-  })
+  return apiFetch<{ result?: { deleted_count?: number } }>(
+    token,
+    '/api/admin/governance/retention/run',
+    { method: 'POST' }
+  )
 }
 
 export function listCleanupRules(token: string) {
@@ -65,20 +67,28 @@ export function previewCleanupRule(
   token: string,
   matcher: { recipient: string; sender_contains: string; subject_contains: string }
 ) {
-  return apiFetch<{ match_count?: number }>(token, '/api/admin/cleanup-rules/preview', {
-    method: 'POST',
-    body: JSON.stringify(matcher),
-  })
+  return apiFetch<{ preview?: { match_count?: number } }>(
+    token,
+    '/api/admin/cleanup-rules/preview',
+    {
+      method: 'POST',
+      body: JSON.stringify(matcher),
+    }
+  )
 }
 
 export function runCleanupRule(token: string, id: number) {
-  return apiFetch<{ deleted_count?: number }>(token, `/api/admin/cleanup-rules/${id}/run`, {
-    method: 'POST',
-  })
+  return apiFetch<{ result?: { deleted_count?: number } }>(
+    token,
+    `/api/admin/cleanup-rules/${id}/run`,
+    { method: 'POST' }
+  )
 }
 
 export function runAllCleanupRules(token: string) {
-  return apiFetch<{ deleted_count?: number }>(token, '/api/admin/cleanup-rules/run', {
-    method: 'POST',
-  })
+  return apiFetch<{ result?: { deleted_count?: number } }>(
+    token,
+    '/api/admin/cleanup-rules/run',
+    { method: 'POST' }
+  )
 }
