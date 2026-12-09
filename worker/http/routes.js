@@ -1,3 +1,4 @@
+import { issueInboxTicket, openInboxSocket, verifyInboxUpgrade } from '../messages/inbox-push.js'
 import { API_AUTH_LEVEL, API_RATE_LIMIT_CLASS } from './policy.js'
 import { listTags, listRecipientDomains, attachRecipientTag, detachRecipientTag, renameTag, deleteTag } from '../messages/tags.js'
 import { APP_VERSION, APP_RELEASE_TAG } from '../../version.js'
@@ -77,6 +78,23 @@ const API_ROUTE_DEFINITIONS = Object.freeze([
     path: '/api/admin/tags',
     operations: {
       GET: { auth: API_AUTH_LEVEL.READ, rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ, run: listTags },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/inbox/push-ticket',
+    operations: {
+      POST: { auth: API_AUTH_LEVEL.READ, rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ, run: issueInboxTicket },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/inbox/push',
+    operations: {
+      GET: {
+        auth: API_AUTH_LEVEL.READ,
+        rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ,
+        readCredential: verifyInboxUpgrade,
+        run: ({ env }) => openInboxSocket(env),
+      },
     },
   }),
   defineRoute({
@@ -332,6 +350,10 @@ function matchRouteDefinition(path, route) {
     route,
     params: typeof route.params === 'function' ? route.params(match) : {},
   }
+}
+
+export function listApiRouteDefinitions() {
+  return API_ROUTE_DEFINITIONS
 }
 
 export function resolveApiRoute(path, method) {

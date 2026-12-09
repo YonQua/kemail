@@ -50,7 +50,9 @@ export async function handleFetch(request, env) {
   const { operation, params, allowedMethods } = resolvedApiRoute
   if (!operation) return methodNotAllowed(allowedMethods)
 
-  const token = getBearerToken(request)
+  const token = operation.readCredential
+    ? (await operation.readCredential(request, env, url)) || ''
+    : getBearerToken(request)
   const role = resolveApiRole(token, env)
   const authFailure = ensureApiRouteAccess(role, operation.auth)
   if (authFailure) {

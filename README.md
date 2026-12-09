@@ -352,3 +352,9 @@ npm install -g wrangler@latest
 2. 执行 `npx wrangler d1 execute DB --remote --file scripts/sql/recipient-tags-add.sql`，确认新列、索引和空标签表。该脚本只用于旧库。
 3. 在同一发布窗口部署新 Worker，核对正常收信、取信、管理列表和标签。确认旧版本已退出流量后，执行 `npx wrangler d1 execute DB --remote --file scripts/sql/recipient-tags-drop-star.sql` 删除旧列。两份脚本分别执行。
 4. 检查旧列与索引已移除。若删列后考虑按书签恢复，先确认是否会覆盖切换后写入的数据。
+
+### 收件箱实时推送
+
+本地或测试环境可参考 `wrangler.demo.toml` 启用 `INBOX_PUSH`。实际发布配置也需启用该绑定和迁移，并保留三个管理页入口的 `run_worker_first` 配置，以便 Worker 为页面生成同源 WebSocket CSP。已有环境应将 `inbox-push-v1` 追加到已有 Wrangler 迁移记录。邮件表无需迁移。
+
+可见收件箱在收到新邮件通知后静默刷新。长连接在线时每 15 分钟补查，断开或未配置绑定时每 60 秒检查一次。生产发布前在账户控制台查看 Workers、Durable Objects 和 D1 的免费额度剩余情况。

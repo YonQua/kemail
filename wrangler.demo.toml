@@ -9,6 +9,7 @@ workers_dev = true
 [assets]
 directory = "./public"
 binding = "ASSETS"
+run_worker_first = ["/", "/index.html", "/manage"]
 
 [[kv_namespaces]]
 binding = "CACHE"
@@ -24,3 +25,12 @@ database_id = "YOUR_D1_DATABASE_ID"
 [triggers]
 # 每小时执行一次
 crons = ["0 * * * *"]
+
+# 新邮件通知使用 SQLite-backed Durable Object，邮件仍存储在 D1。
+[[durable_objects.bindings]]
+name = "INBOX_PUSH"
+class_name = "InboxPush"
+
+[[migrations]]
+tag = "inbox-push-v1"
+new_sqlite_classes = ["InboxPush"]

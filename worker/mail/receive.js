@@ -1,3 +1,4 @@
+import { notifyInbox } from '../messages/inbox-push.js'
 import { resolveOriginalMailAddresses } from './forwarding.js'
 import { invalidateAnalysisMemoryCache } from '../analysis/cache.js'
 import {
@@ -18,7 +19,7 @@ import { decodeRawEmailBytes, readRawEmailBytes } from './parser.js'
 import { appendReadableNotice, normalizeAddress } from '../shared/text.js'
 import { logError } from '../shared/logging.js'
 
-export async function receiveMail(message, env) {
+export async function receiveMail(message, env, ctx) {
   const recipient = normalizeAddress(message.to)
   const fallbackSender = message.from || 'Unknown'
   const fallbackSubject = (message.headers && message.headers.get('subject')) || 'No Subject'
@@ -88,6 +89,11 @@ export async function receiveMail(message, env) {
       ...storedMessage,
       ...resolveOriginalMailAddresses(message.headers, storedMessage.sender),
     })
+    if (env.INBOX_PUSH) {
+      const notification = notifyInbox(env).catch(error => logError('Inbox push failed', error))
+      if (ctx?.waitUntil) ctx.waitUntil(notification)
+      else await notification
+    }
     await incrementReceivedMetrics(env, {
       receivedAt,
       sender: storedMessage.sender,

@@ -12,10 +12,15 @@ export async function fetchStaticAssetByPath(request, env, assetPath, responsePa
   }
 
   const assetUrl = new URL(request.url)
-  assetUrl.pathname = assetPath
+  assetUrl.pathname = assetPath === '/index.html' ? '/' : assetPath
 
   const response = await env.ASSETS.fetch(new Request(assetUrl.toString(), request))
   const extraHeaders = getStaticAssetHeaders(responsePath)
+  if (responsePath === '/index.html' && env.INBOX_PUSH) {
+    const scheme = assetUrl.protocol === 'https:' ? 'wss:' : 'ws:'
+    const header = 'Content-Security-Policy'
+    extraHeaders[header] = extraHeaders[header].replace("connect-src 'self'", "connect-src 'self' " + scheme + '//' + assetUrl.host)
+  }
   return cloneResponseWithHeaders(response, extraHeaders)
 }
 
