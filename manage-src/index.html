@@ -11,7 +11,7 @@
     <script type="module" src="__MANAGE_JS__"></script>
 </head>
 
-<body x-data="mailApp" x-cloak @pagehide.window="flushMailReads" @visibilitychange.document="handleInboxVisibilityChange">
+<body x-data="mailApp" x-cloak @pagehide.window="handleInboxPageHide" @pageshow.window="handleInboxVisibilityChange" @visibilitychange.document="handleInboxVisibilityChange">
 
     <!-- Fullscreen Auth Overlay -->
     <div class="auth-overlay" :class="authOverlayClass">
