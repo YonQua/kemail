@@ -17,6 +17,9 @@
   ],
   "scripts": {
     "build:manage": "node scripts/build-manage-assets.mjs",
+    "check:alpine": "node scripts/check-alpine-template.mjs",
+    "check:routes": "node scripts/check-routes-openapi.mjs",
+    "test": "node --test scripts/test-cleanup-rules.mjs scripts/test-worker-core.mjs && npm run check:routes && npm run check:alpine",
     "dev": "npm run build:manage && wrangler dev",
     "dev:scheduled": "npm run build:manage && wrangler dev --test-scheduled",
     "deploy": "npm run build:manage && wrangler deploy",
