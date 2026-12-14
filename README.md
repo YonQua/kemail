@@ -1,80 +1,53 @@
 # kemail
 
-`kemail` 是一个基于 Cloudflare Workers + D1 + KV 的临时邮箱 API，围绕 canonical-content-first 邮件契约提供收信存储、公开主链、管理后台、域名池管理，以及公开 OpenAPI / API 文档页。
+基于 Cloudflare Workers 的自托管临时邮箱。你可以用自己的域名生成收件地址，在管理台阅读邮件、提取验证码，也可以通过 API 自动取信、标记已读或删除邮件。
 
-仓库采用 [MIT](./LICENSE) 许可证。
+[首次部署](#首次部署) · [接口使用](#接口使用) · [管理与运维](#管理与运维) · [已有实例升级](#已有实例升级) · [本地开发](#本地开发) · [MIT 许可证](./LICENSE)
 
-## 功能特性
+| 想做什么 | 部署后打开 |
+| --- | --- |
+| 收信、搜索、管理标签和查看统计 | `/manage` 或 `/` |
+| 查阅发号与取信示例 | `/api-docs` |
+| 导入公开接口定义 | `/openapi.json` |
+| 确认线上版本 | `/api/version` |
 
-- 入站邮件接收与结构化存储
-- 公开主链：发号 + 消费下一封邮件
-- 内部消息列表、详情、原始 MIME 与收件地址标签及已读管理
-- 管理后台与数据看板
-- 邮件治理设置与广告邮件清理规则
-- 域名池同步、启停和发号
-- 公开 API 文档、OpenAPI 契约和运行时版本入口
+> **默认保留 3 天。** 定时任务会清理过期邮件，启用的清理规则还可能提前删除匹配项。接收正式邮件前，请在管理台的「邮件治理」中确认设置。
 
-## 技术栈
+## 首次部署
 
-- Cloudflare Workers
-- Cloudflare D1
-- Cloudflare KV
-- 原生 ESM JavaScript
-- `mail-parser-wasm-worker` + `postal-mime`
+准备一个已接入 Cloudflare 的域名、一个空的 D1 数据库和一个 KV 命名空间。本地推荐使用 Node.js 24 和 npm。项目已包含 Wrangler。
 
-## 项目结构
+已有实例请直接看[升级说明](#已有实例升级)，避免覆盖本地配置或重复建表。
 
-- `worker.js`：Cloudflare Worker 入口
-- `worker/`：HTTP、收信、邮件查询、域名、治理与统计功能模块
-- `worker/shared/` 与 `worker/mail/`：文本规范化、MIME 解析、验证码提取与日志脱敏
-- `client/`：管理台 Vite + React 19 + TypeScript 源码（按 `api/`、`components/ui/`、`hooks/`、`features/` 分层）
-- `manage-src/`：公开独立文档页 `/api-docs` 源码
-- `scripts/build-manage-assets.mjs`：整合 Vite 产物、生成公开文档页、OpenAPI 规范与 `public/_headers`
-- [`specs/openapi.json`](./specs/openapi.json)：完整接口契约源
-- [`wrangler.demo.toml`](./wrangler.demo.toml)：Wrangler 配置模板
+### 1. 安装依赖并配置 Worker
 
-说明：
-
-- `public/` 是构建产物目录，使用 `npm run build:manage` 本地生成
-- `wrangler.toml` 请基于 [`wrangler.demo.toml`](./wrangler.demo.toml) 在本地创建
-
-## 环境要求
-
-- Node.js 22+
-- npm
-- Wrangler CLI
-- 一个已接入 Cloudflare 的域名
-
-## 快速开始
-
-### 1. 安装依赖
+在仓库根目录执行以下命令。仅在尚无 `wrangler.toml` 时复制模板。
 
 ```bash
 npm ci
+npx wrangler login
+cp -n wrangler.demo.toml wrangler.toml
 ```
 
-### 2. 准备 Wrangler 配置
+编辑本地 `wrangler.toml`，保留[模板](./wrangler.demo.toml)中的绑定名。
 
-```bash
-cp wrangler.demo.toml wrangler.toml
-```
+| 配置 | 需要确认的内容 |
+| --- | --- |
+| `name` | 当前环境的 Worker 名称 |
+| `DB` | 填入 D1 的 `database_name` 和 `database_id` |
+| `CACHE` | 填入 KV 命名空间的 `id`，用于未授权请求限流 |
+| `ASSETS` | 保留 `./public` 目录和三个管理页入口的 `run_worker_first` 设置 |
+| `INBOX_PUSH` | 实时推送使用 Durable Object，保留 `InboxPush` 绑定及对应迁移 |
+| `[triggers]` | 模板按 UTC 每小时整点执行邮件治理和域名同步 |
 
-然后在本地 `wrangler.toml` 中替换以下配置：
+模板默认启用 `workers.dev`，方便首次验证。使用自定义域名或 Route 时，请核对实际对外提供服务的入口。
 
-- Worker 名称
-- D1 数据库 ID
-- KV Namespace ID
-- 自定义域名或 Route 配置
+### 2. 初始化 D1
 
-推荐绑定名称：
+在 Cloudflare 控制台打开 **与 `DB` 绑定的空数据库**，在 D1 控制台执行下方 SQL。完成后应有 8 张业务表。
 
-- D1 binding：`DB`
-- KV binding：`CACHE`
-- Assets binding：`ASSETS`
-
-### 3. 初始化 D1
-
-全新安装可执行以下 SQL：
+<details>
+<summary>展开全新安装 SQL（仅执行一次）</summary>
 
 ```sql
 CREATE TABLE emails (
@@ -145,9 +118,6 @@ CREATE TABLE mail_daily_metrics (
   updated_at TEXT NOT NULL
 );
 
--- 已有旧库升级时补充 deleted_total 列：
--- npx wrangler d1 execute mail_db --remote --command "ALTER TABLE mail_daily_metrics ADD COLUMN deleted_total INTEGER NOT NULL DEFAULT 0;"
-
 CREATE TABLE mail_sender_daily_metrics (
   day TEXT NOT NULL,
   sender TEXT NOT NULL,
@@ -191,7 +161,149 @@ CREATE TABLE mail_cleanup_rules (
 );
 ```
 
-如果当前实例需要补齐索引或治理表，可补跑以下 SQL：
+</details>
+
+### 3. 配置密钥
+
+按用途选择角色。所有启用的 API 密钥必须互不相同，建议用密码管理器分别生成至少 32 字节的随机值。
+
+| Secret | 用途 | 管理台权限 |
+| --- | --- | --- |
+| `READ_API_KEY` | 查询域名、发号、只读取信 | 查看收件箱和统计，不含原始 MIME |
+| `CONSUME_API_KEY` | 可选，允许自动化脚本取信、标记已读或删除 | 无 |
+| `ADMIN_API_KEY` | 全部操作，包括读取已保存的原始 MIME | 可写，含域名池和邮件治理 |
+| `CLOUDFLARE_API_TOKEN` | 从 Cloudflare 同步域名池，不使用同步时可省略 | 不用于登录 |
+
+使用 [Workers Secrets](https://developers.cloudflare.com/workers/configuration/secrets/) 交互式输入密钥值。只执行需要的命令。
+
+```bash
+npx wrangler secret put ADMIN_API_KEY
+npx wrangler secret put READ_API_KEY
+npx wrangler secret put CONSUME_API_KEY       # 自动化消费
+npx wrangler secret put CLOUDFLARE_API_TOKEN  # 域名池同步
+```
+
+### 4. 检查并发布
+
+先运行预检。它会构建管理台和接口文档，并执行 `wrangler deploy --dry-run`。
+
+```bash
+npm run verify:predeploy
+```
+
+确认目标账户、Worker 名称和资源绑定无误后，再正式发布。
+
+```bash
+npm run deploy
+```
+
+### 5. 接通收件路由并验证
+
+1. 在 Cloudflare Email Routing 中，将目标地址或 catch-all 指向刚部署的 Worker。使用随机地址时，确保规则覆盖这些地址。
+2. 打开 `/manage`，使用管理员密钥登录。首次使用空域名池时，配置好域名同步令牌，进入「域名池」并点击「同步 Cloudflare 域名」。
+3. 选择状态为 `active` 的收件域名，点击「启用发放」，再用「快速发号」生成测试地址。
+4. 向该地址发送一封测试邮件，在收件箱确认主题、收件地址和正文。使用 API 的客户端还可按下节示例读取同一封邮件。
+
+**发号与收信分别配置。** 发号返回 `409 No issuable domains configured` 时，检查域名状态和发放开关。能发号但收不到信时，先核对 Email Routing 的目标地址和 Worker。
+
+## 接口使用
+
+业务接口使用 `Authorization: Bearer <API_KEY>`。完整请求与响应示例见 `/api-docs`。管理员也可在管理台「文档中心」切换到内部接口，或访问 `/api/admin/openapi`。
+
+| 步骤 | 接口 | 说明 |
+| --- | --- | --- |
+| 查询可用域名（可选） | `GET /api/domains` | 无可用域名时返回空数组 |
+| 生成地址 | `POST /api/mailboxes` | 请求体留空时随机生成，也可用 JSON 指定 `local_part` 或 `domain` |
+| 读取邮件 | `POST /api/messages/next` | 默认只查未读邮件，未匹配时返回 `message: null` |
+
+生成地址不会预留邮箱。自选地址可能重复，也可能匹配已有邮件。
+
+例如，向 `POST /api/mailboxes` 提交以下 JSON，将域名换成已启用的收件域名。
+
+```json
+{ "domain": "example.com", "local_part": "demo" }
+```
+
+收到测试邮件后，向 `POST /api/messages/next` 提交以下 JSON。`effect` 为 `none` 时保留邮件及其已读状态。
+
+```json
+{ "address": "demo@example.com", "effect": "none" }
+```
+
+要同时查询已读邮件，设置 `unread_only: false`。使用 `mark_read` 或 `delete` 需要消费或管理员密钥。只有管理员可以通过 `include_source: true` 请求原始 MIME。
+
+<details>
+<summary>取信筛选字段与响应内容</summary>
+
+至少提供一个筛选条件。多个条件必须同时满足。
+
+| 字段 | 匹配方式 |
+| --- | --- |
+| `address` | 精确匹配实际投递地址 |
+| `to` / `from` | 按阅读器显示的地址匹配，收件人精确匹配，发件人按字面包含匹配 |
+| `original_recipient` / `original_sender` | 精确匹配邮件头中的原始收发件地址 |
+| `sender_contains` | 在记录的发件人字段中查找指定文本 |
+
+返回的 `message` 包含摘要 `preview`、正文 `content.text` 和 `content.html`、原文 `content.source`，以及提取出的 `artifacts.codes` 和 `artifacts.links`。原文受权限和大小限制。
+
+</details>
+
+## 管理与运维
+
+### 收件箱与实时推送
+
+管理台只在当前标签页的会话存储中保存登录密钥，刷新时重新验证。浏览器禁用存储时仍可手动登录。使用完毕请主动退出。
+
+- 新邮件到达后，可见的收件箱会静默刷新。定时治理实际删除邮件后，会推送一次通知，收件箱按当前筛选条件重新加载第一页。
+- 长连接在线时每 15 分钟补查一次，断开或未配置 `INBOX_PUSH` 时每 60 秒检查一次。
+- HTML 正文在沙箱 iframe 中显示。远程图片默认拦截，手动允许后，浏览器会直接连接图片来源。支持 `data:` 图片，暂不解析 `cid:` 附件映射。
+
+### 邮件治理与存储
+
+在「邮件治理」中设置保留天数、启停自动清理或手动执行任务。按收件人、发件人或主题创建清理规则时，先预览匹配范围。Cron 决定执行时间，D1 保存治理设置。缺少治理设置表时，定时任务按默认的 3 天保留期清理。
+
+| 原始邮件大小 | 保存内容 |
+| --- | --- |
+| ≤ 120,000 字节 | 尝试解析正文并保存原始 MIME |
+| > 120,000 字节且 ≤ 256 KiB | 尝试解析正文，不保存原始 MIME |
+| > 256 KiB 且 ≤ 1 MiB | 仅保存基础信息和提示，跳过正文解析 |
+| > 1 MiB | 停止继续读取，记录超限状态和基础信息 |
+
+邮件保留期只适用于邮件表。统计、备份和平台日志的保留期限需分别确认。
+
+<details>
+<summary>环境隔离、密钥轮换与日志</summary>
+
+- 开发、演示和生产分别使用独立的 Worker、D1、KV、Durable Object 命名空间、邮件路由和密钥。演示环境只使用合成邮件。
+- 每个角色只有一个生效值。轮换前清点调用方，替换目标 Worker 的 Secret 后同步更新客户端并验证。怀疑泄露时立即替换，停用可选角色时移除对应 Secret。域名同步令牌还需在签发端撤销旧值。
+- 密钥值不要写入命令参数、配置模板、截图或日志。Worker 应用错误日志仅保留操作名、错误类别和指定的方法或数量字段。排障时按时间和操作名关联指标，另外核对平台日志的访问权限与导出范围。
+
+</details>
+
+<details>
+<summary>限流、资源用量与异常处置</summary>
+
+未授权请求使用 KV 计数，阈值为 60。已授权的管理读取、普通读取、写入和分析请求分别为 200、180、60 和 30，使用 Worker 实例内存计数，不能作为全站配额。计数随获准请求续期 60 秒。触发限流时返回 `429` 和 `Retry-After`。
+
+按套餐核对[边缘限流规则](https://developers.cloudflare.com/waf/rate-limiting-rules/)，结合正常峰值和预算设置告警。关注 Workers 请求量、CPU、429 和 5xx，D1 读写行数与容量，KV 操作量，以及 Durable Objects 请求量、连接和运行时长。
+
+告警时核对时间段、最近发布和定时任务。必要时暂停异常任务或回退配置。指标恢复后，用测试地址验证收件、取信和推送，再逐步恢复任务。
+
+</details>
+
+## 已有实例升级
+
+升级前先备份数据并核对现有表结构。**不要在已有实例上重跑首次安装 SQL。**
+
+- 仅当 `mail_daily_metrics` 缺少 `deleted_total` 时，执行 `ALTER TABLE mail_daily_metrics ADD COLUMN deleted_total INTEGER NOT NULL DEFAULT 0;`。缺少索引或治理表时，按下方说明补齐。
+- 首次启用**实时推送**时，将模板中的 `INBOX_PUSH` 绑定和 `inbox-push-v1` 迁移追加到现有配置，保留历史迁移及三个管理入口的 `run_worker_first` 设置。推送本身无需修改邮件表。
+- 旧脚本若使用 READ 标记已读或删除邮件，改用 CONSUME。后台写操作和原始 MIME 使用 ADMIN。新版管理台会尝试清除旧版长期保存的密钥，必要时请重新登录。
+- 管理端脚本使用 `/api/admin/messages` 及其子路由替代旧的 `/api/latest`、`/api/emails/{id}` 和 `/source`。列表支持 `to`、`from`、`q`、`unread`、`tag_id`、`recipient_domain`、`sort` 和 `cursor`，分页信息从 `page_info` 读取。
+
+<details>
+<summary>展开补齐索引和治理表的 SQL（适用于已有 emails 表的实例）</summary>
+
+先确认 `emails` 已有 `original_sender` 和 `original_recipient` 列。以下脚本只补充列出的索引、治理表和默认设置，无法给已存在的表补齐缺失列。
 
 ```sql
 CREATE INDEX IF NOT EXISTS idx_recipient_received_at
@@ -244,114 +356,34 @@ CREATE TABLE IF NOT EXISTS mail_cleanup_rules (
 );
 ```
 
-#### 按收发件地址筛选
+</details>
 
-`from` 按阅读器显示的发件地址做字面包含匹配，`to` 精确匹配阅读器显示的收件地址。
-API 用 `original_sender`、`original_recipient` 精确筛选邮件头中的原始地址。
-`address` 仍匹配实际投递地址，`sender_contains` 仍在记录的发件地址中查找。
+## 本地开发
 
-### 4. 配置 Secrets
+用 `.dev.vars` 或 `.env` 保存独立的开发密钥。在干净的工作目录中依次执行以下命令。测试会导入构建生成的内部 OpenAPI 文件，因此需要先构建。
 
 ```bash
-npx wrangler secret put READ_API_KEY
-npx wrangler secret put CONSUME_API_KEY  # 仅需要自动化消费时配置
-npx wrangler secret put ADMIN_API_KEY
-npx wrangler secret put CLOUDFLARE_API_TOKEN
-```
-
-变量说明：
-
-- `READ_API_KEY`：查域名、发号、只读取信和后台只读
-- `CONSUME_API_KEY`：可选，自动化发号和消费邮件
-- `ADMIN_API_KEY`：管理、消费与原始 MIME
-- `CLOUDFLARE_API_TOKEN`：域名池同步使用的 Cloudflare Token
-
-如果暂时不用域名池同步，可以不配置 `CLOUDFLARE_API_TOKEN`。
-
-## 常用命令
-
-```bash
-npm run dev
-npm run dev:scheduled
+npm ci
 npm run build:manage
-npm run verify:predeploy
-npm run deploy
-npx wrangler login
-npm install -g wrangler@latest
+npm test
 ```
 
-- `npm run dev`：本地开发
-- `npm run dev:scheduled`：本地开发，并通过 `wrangler dev --test-scheduled` 测试 scheduled handler
-- `npm run build:manage`：使用 Vite 构建 `client/` 管理台，并由 `scripts/build-manage-assets.mjs` 生成公开文档页、指纹资源与 `public/_headers`
-- `npm test`：执行 TypeScript 类型检查、后端核心回归测试、路由与 OpenAPI 一致性检查以及架构边界守卫
-- 管理端 OpenAPI JSON 生成到 `.generated/`，由 Worker 打包并在管理员鉴权后返回；`public/` 只存放公开资源。直接使用 Wrangler 前也须先执行资源构建。
-- HTML CSP 统一定义于 `worker/shared/constants.js`，构建出的 `_headers` 与 Worker 响应共用该策略。
-- 邮件正文支持 HTTPS 外链图片和 `data:` 图片；外链由浏览器直接加载，不经 Worker 代理。`cid:` 内嵌附件图片尚未提供内容映射，仅放行协议不能使其显示。
-- `npm run verify:predeploy`：构建 + `wrangler deploy --dry-run`
-- `npm run deploy`：构建 + 正式部署
+| 命令 | 用途 |
+| --- | --- |
+| `npm run dev` | 构建静态资源并启动本地 Worker |
+| `npm run dev:client` | 启动 Vite 管理台开发服务，API 请求转发到本地 Worker |
+| `npm run dev:scheduled` | 启动支持定时事件测试的本地 Worker |
+| `npm test` | 运行类型检查、后端测试、路由与 OpenAPI 一致性检查、架构检查 |
+| `npm run tail` | 查看已部署 Worker 的实时日志 |
 
-## 部署流程
+### 代码目录
 
-建议按以下顺序部署：
+| 路径 | 职责 |
+| --- | --- |
+| [worker.js](./worker.js) 和 [worker/](./worker/) | HTTP、收信、定时任务、实时推送、域名管理和统计 |
+| [client/](./client/) | React、TypeScript 和 Vite 管理台 |
+| [manage-src/](./manage-src/) | 独立的公开 API 文档页 |
+| [specs/openapi.json](./specs/openapi.json) | 完整接口定义，构建时区分公开和管理端文档 |
+| [scripts/build-manage-assets.mjs](./scripts/build-manage-assets.mjs) | 整合前端产物，生成文档、指纹资源和响应头 |
 
-1. 在本地创建并填写 `wrangler.toml`
-2. 执行 D1 建表 SQL
-3. 配置 `READ_API_KEY`、`ADMIN_API_KEY`、`CLOUDFLARE_API_TOKEN`，按需配置 `CONSUME_API_KEY`
-4. 在 `wrangler.toml` 中配置 `[triggers] crons = [...]`
-5. 运行 `npm run verify:predeploy`
-6. 运行 `npm run deploy`
-7. 在 Cloudflare Email Routing 中将目标地址或 catch-all 转发到该 Worker
-8. 如需正式对外使用，再绑定自定义域名
-
-说明：
-
-- Cron Triggers 使用 UTC
-- 建议继续把“多久触发一次 scheduled”留在 Wrangler 配置里管理
-- “保留天数 / 广告清理规则 / 是否启用”等治理策略则由管理页和 D1 配置管理
-
-## 文档与接口入口
-
-- 公开 API 文档：`/api-docs`
-- 公开 OpenAPI：`/openapi.json`
-- 运行时版本检查：`/api/version`
-- 管理员内部 OpenAPI：`/api/admin/openapi`
-
-说明：
-
-- 公开 `/api-docs` / `/openapi.json` 提供 `POST /api/mailboxes` 发号、`POST /api/messages/next` 取信，以及 `GET /api/domains` 域名查询
-- 管理页现在内置“文档中心”视图；只读密钥可查看公开接口，管理员密钥可在公开/内部接口之间切换；这是当前后台查看文档的主入口
-- 管理员登录后还可进入 `管理 -> 邮件治理`，配置旧邮件保留策略、广告邮件清理规则和手工执行治理任务
-- 管理控制台与内部脚本改走 `/api/admin/messages*`、分析、域名池与治理接口；公开契约不再暴露旧的 latest/detail/source 链路
-- `GET /api/version` 仍保留为运行时发布校验入口，但不再放入公开 OpenAPI 契约
-- 更完整的请求与响应结构以 [`specs/openapi.json`](./specs/openapi.json) 和运行中的文档页为准
-
-## 权限说明
-
-- `READ_API_KEY` 可以查询域名、发号、以 `effect=none` 取信，以及在管理页查看列表、详情和分析。详情不含原始 MIME。
-- `CONSUME_API_KEY` 可以查询域名、发号并通过 `next` 执行 `none`、`mark_read` 或 `delete`。仅用于公开自动化 API。
-- `ADMIN_API_KEY` 可以使用所有操作，包括管理台写入、治理和访问原始 MIME。
-- 三种密钥必须不同。升级前，将用旧 READ 密钥调用 `next` 标已读或删除的脚本切换到 CONSUME。后台写操作和原始 MIME 切换到管理员流程。
-- 管理页支持只读密钥登录；默认会在当前标签页内保持登录状态，勾选“记住密钥”后可在当前浏览器本地自动恢复；只读会话不会展示域名池和治理入口
-
-## 运行时行为
-
-- `GET /api/domains` 返回当前可发放的域名，无可用域名时返回空数组
-- `POST /api/mailboxes` 可无请求体随机发号，也可提交 JSON 指定 `local_part` 或 `domain`。地址不保留，自选地址可能重复并匹配已有邮件
-- `POST /api/messages/next` 是公开消费入口；请求体可使用 `from`、`to`、`address`、`sender_contains`、`original_sender`、`original_recipient` 筛选下一封邮件，至少提供一个条件，多个条件取交集，使用 `effect = none | mark_read | delete` 控制消费动作，管理员可通过 `include_source=true` 返回原始 MIME
-- 公开主链返回统一的 canonical message envelope：`preview + content{text,html,source} + artifacts{codes,links}`
-- 管理控制台与内部脚本统一走 `/api/admin/messages*`，不再依赖 `/api/latest`、`/api/emails/{id}`、`?rich=1` 或 `/source` 这类隐藏升级链路
-- 管理收件箱列表 `GET /api/admin/messages` 现使用 cursor 分页，响应分页元信息统一放在 `page_info`，不再保留旧的 `result_info` 兼容字段
-- 管理收件箱的地址、关键词、仅未读、标签、收件域名与排序现统一走 `/api/admin/messages` 服务端查询参数：`to / from / q / unread / tag_id / recipient_domain / sort / cursor`
-- `GET /api/version` 仅用于手工确认线上实例当前跑的是哪一版，不属于公开主链契约
-- Workers KV 只承担未鉴权 API 的防刷限流
-- 已鉴权请求按 admin-read / read / write / analysis 四类走 Worker 进程内限流，不再持续写入 Workers KV
-- 地址命中查询和“下一封”选择依赖 `(recipient, received_at DESC, id DESC)` 索引，避免同时间戳邮件选择不稳定
-- `scheduled()` 现在可同时承载两类治理动作：
-  - 活表保留清理：按治理设置中的 `retention_enabled / retention_days` 执行，治理表缺失时回退到代码默认值
-  - 广告邮件规则清理：按启用的 `mail_cleanup_rules` 批量删除命中邮件
-
-### 收件箱实时推送
-
-本地或测试环境可参考 `wrangler.demo.toml` 启用 `INBOX_PUSH`。实际发布配置也需启用该绑定和迁移，并保留三个管理页入口的 `run_worker_first` 配置，以便 Worker 为页面生成同源 WebSocket CSP。已有环境应将 `inbox-push-v1` 追加到已有 Wrangler 迁移记录。邮件表无需迁移。
-
-可见收件箱在收到新邮件通知后静默刷新。长连接在线时每 15 分钟补查，断开或未配置绑定时每 60 秒检查一次。生产发布前在账户控制台查看 Workers、Durable Objects 和 D1 的免费额度剩余情况。
+修改源文件后运行 `npm run build:manage`。`public/` 只存放生成的公开资源，`.generated/` 中的管理端 OpenAPI 由 Worker 打包并在鉴权后返回。HTML 内容安全策略在 [worker/shared/constants.js](./worker/shared/constants.js) 中统一定义。

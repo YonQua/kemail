@@ -7,7 +7,17 @@ interface MailHtmlFrameProps {
 }
 
 export function hasRemoteMediaUrls(html?: string): boolean {
-  return Boolean(html && /https?:\/\//i.test(html))
+  if (!html || !html.includes('//')) return false
+  // Template contents stay inert while we inspect image sources.
+  const template = document.createElement('template')
+  template.innerHTML = html
+  const images = template.content.querySelectorAll('img, picture source, [background], [style], style')
+  return Array.from(images).some((node) =>
+    /url\(\s*['"]?(?:https:)?\/\//i.test(node.tagName === 'STYLE' ? node.textContent || '' : node.getAttribute('style') || '') ||
+    ['src', 'srcset', 'background'].some((attr) =>
+      /(?:^|[\s,])(?:https:)?\/\//i.test(node.getAttribute(attr) || '')
+    )
+  )
 }
 
 function buildSafeHtmlDocument(htmlStr: string, allowRemoteMedia: boolean): string {

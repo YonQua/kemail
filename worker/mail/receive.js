@@ -24,10 +24,7 @@ export async function receiveMail(message, env, ctx) {
   const fallbackSubject = (message.headers && message.headers.get('subject')) || 'No Subject'
 
   if (!recipient) {
-    logError('Email worker rejected', 'Missing recipient address', {
-      fallbackSender,
-      fallbackSubject,
-    })
+    logError('Email worker rejected: missing recipient')
     return
   }
 
@@ -98,6 +95,6 @@ export async function receiveMail(message, env, ctx) {
       sender: storedMessage.sender,
     })
   } catch (err) {
-    logError('Email worker error', err, { recipient, fallbackSender, fallbackSubject })
+    logError('Email worker error', err)
   }
 }

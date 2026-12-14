@@ -72,7 +72,7 @@ export async function handleFetch(request, env) {
   try {
     return await operation.run({ request, env, url, role, params })
   } catch (error) {
-    logError('Unhandled API route error', error, { path, method: request.method })
+    logError('Unhandled API route error', error, { method: request.method })
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }

@@ -181,7 +181,7 @@ export async function parseEmail(raw, fallbackSender, fallbackSubject) {
 
     throw new Error('WASM parser returned empty result')
   } catch (error) {
-    logError('WASM parse error', error, { fallbackSender, fallbackSubject })
+    logError('WASM parse error', error)
   }
 
   try {
@@ -205,7 +205,7 @@ export async function parseEmail(raw, fallbackSender, fallbackSubject) {
       fallbackSubject,
     })
   } catch (error) {
-    logError('PostalMime parse error', error, { fallbackSender, fallbackSubject })
+    logError('PostalMime parse error', error)
   }
 
   return buildParsedEmailResult({

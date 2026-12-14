@@ -61,8 +61,8 @@ function validateBatchIds(ids) {
   return null
 }
 
-async function parseBatchMutationPayload(request, path, actionLabel) {
-  const payload = await parseJsonPayload(request, path, actionLabel)
+async function parseBatchMutationPayload(request, actionLabel) {
+  const payload = await parseJsonPayload(request, actionLabel)
   if (payload == null) {
     return { errorResponse: jsonResponse({ ok: false, error: 'Invalid request body' }, 400) }
   }
@@ -76,8 +76,8 @@ async function parseBatchMutationPayload(request, path, actionLabel) {
   return { payload, ids, errorResponse: null }
 }
 
-async function parseMessagesNextPayload(request, path) {
-  const payload = await parseJsonPayload(request, path, 'Message next')
+async function parseMessagesNextPayload(request) {
+  const payload = await parseJsonPayload(request, 'Message next')
   if (payload == null) {
     return { errorResponse: jsonResponse({ ok: false, error: 'Invalid request body' }, 400) }
   }
@@ -125,10 +125,9 @@ async function parseMessagesNextPayload(request, path) {
   }
 }
 
-export async function handleMessagesNextRequest({ request, env, url, role }) {
-  const path = url.pathname
+export async function handleMessagesNextRequest({ request, env, role }) {
   const { filters, includeSource, effect, errorResponse } =
-    await parseMessagesNextPayload(request, path)
+    await parseMessagesNextPayload(request)
   if (errorResponse) return errorResponse
 
   if ((includeSource && role !== API_ROLE.ADMIN) ||
@@ -160,20 +159,12 @@ export async function handleMessagesNextRequest({ request, env, url, role }) {
     if (isMessagesTableMissing(error)) {
       return missingMessagesTableResponse()
     }
-    logError('Message next failed', error, {
-      path,
-      address: filters.address,
-      senderContains: filters.sender,
-      unreadOnly: filters.unread,
-      includeSource,
-      effect,
-    })
+    logError('Message next failed', error)
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
 export async function handleAdminMessageListRequest({ env, url, role }) {
-  const path = url.pathname
   const originals = parseOriginalFilters((field) => url.searchParams.get(field) ?? undefined)
   if (originals.errorResponse) return originals.errorResponse
   const address = normalizeAddress(url.searchParams.get('address'))
@@ -250,26 +241,13 @@ export async function handleAdminMessageListRequest({ env, url, role }) {
     if (isMessagesTableMissing(error)) {
       return missingMessagesTableResponse()
     }
-    logError('Admin message list query failed', error, {
-      path,
-      address,
-      sender,
-      subject,
-      query,
-      unread,
-      start,
-      end,
-      cursor: cursor ? `${cursor.receivedAt}|${cursor.id}` : '',
-      sortOrder,
-      limit: pageSize,
-    })
+    logError('Admin message list query failed', error, { limit: pageSize })
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
-export async function getAdminMessage({ env, params, url, role }) {
+export async function getAdminMessage({ env, params, role }) {
   const id = params.id
-  const path = url.pathname
   try {
     const includeSource = role === API_ROLE.ADMIN
     const row = await selectMessageRowById(env, id, { includeSource })
@@ -279,14 +257,13 @@ export async function getAdminMessage({ env, params, url, role }) {
     if (isMessagesTableMissing(error)) {
       return missingMessagesTableResponse()
     }
-    logError('Admin message detail query failed', error, { path, id })
+    logError('Admin message detail query failed', error)
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
-export async function deleteAdminMessage({ env, params, url }) {
+export async function deleteAdminMessage({ env, params }) {
   const id = params.id
-  const path = url.pathname
   try {
     const result = await deleteMessageById(env, id)
     const deleted = Number(result?.meta?.changes ?? 0)
@@ -298,18 +275,13 @@ export async function deleteAdminMessage({ env, params, url }) {
     if (isMessagesTableMissing(error)) {
       return missingMessagesTableResponse()
     }
-    logError('Admin message delete failed', error, { path, id })
+    logError('Admin message delete failed', error)
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
-export async function handleAdminMessageBatchDeleteRequest({ request, env, url }) {
-  const path = url.pathname
-  const { ids, errorResponse } = await parseBatchMutationPayload(
-    request,
-    path,
-    'Admin message batch delete'
-  )
+export async function handleAdminMessageBatchDeleteRequest({ request, env }) {
+  const { ids, errorResponse } = await parseBatchMutationPayload(request, 'Admin message batch delete')
   if (errorResponse) return errorResponse
 
   try {
@@ -333,18 +305,13 @@ export async function handleAdminMessageBatchDeleteRequest({ request, env, url }
     if (isMessagesTableMissing(error)) {
       return missingMessagesTableResponse()
     }
-    logError('Admin message batch delete failed', error, { path, ids: ids.join(',') })
+    logError('Admin message batch delete failed', error, { batchSize: ids.length })
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
-export async function handleAdminMessageReadRequest({ request, env, url }) {
-  const path = url.pathname
-  const { payload, ids, errorResponse } = await parseBatchMutationPayload(
-    request,
-    path,
-    'Admin message read'
-  )
+export async function handleAdminMessageReadRequest({ request, env }) {
+  const { payload, ids, errorResponse } = await parseBatchMutationPayload(request, 'Admin message read')
   if (errorResponse) return errorResponse
 
   const readValue = parseBooleanFlag(payload?.read, true)
@@ -360,7 +327,7 @@ export async function handleAdminMessageReadRequest({ request, env, url }) {
     if (isMessagesTableMissing(error)) {
       return missingMessagesTableResponse()
     }
-    logError('Admin message read update failed', error, { path, ids: ids.join(',') })
+    logError('Admin message read update failed', error, { batchSize: ids.length })
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }

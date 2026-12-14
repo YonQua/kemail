@@ -7,17 +7,17 @@ export type PushStatus = 'disconnected' | 'connecting' | 'connected' | 'disabled
 interface UseInboxPushOptions {
   enabled: boolean
   token: string
-  onMailArrived: () => void
+  onInboxChange: (event: 'mail.arrived' | 'mail.deleted' | 'sync') => void
 }
 
 export function useInboxPush({
   enabled,
   token,
-  onMailArrived,
+  onInboxChange,
 }: UseInboxPushOptions): PushStatus {
   const [status, setStatus] = useState<PushStatus>('disconnected')
-  const arrivedRef = useRef(onMailArrived)
-  arrivedRef.current = onMailArrived
+  const changeRef = useRef(onInboxChange)
+  changeRef.current = onInboxChange
 
   useEffect(() => {
     if (!enabled || !token) {
@@ -60,7 +60,7 @@ export function useInboxPush({
       const wasConnected = connected
       connected = false
       closeCurrent()
-      if (wasConnected) arrivedRef.current()
+      if (wasConnected) changeRef.current('sync')
       if (disabled) {
         setStatus('disabled')
         return
@@ -98,7 +98,7 @@ export function useInboxPush({
           failures = 0
           setStatus('connected')
           // Cover the window between initial fetch and subscription activation.
-          arrivedRef.current()
+          changeRef.current('sync')
 
           heartbeatTimer = setInterval(() => {
             if (!isCurrent()) return
@@ -125,8 +125,8 @@ export function useInboxPush({
             clearTimeout(deadlineTimer)
             deadlineTimer = null
           }
-          if (event.data === 'mail.arrived') {
-            arrivedRef.current()
+          if (event.data === 'mail.arrived' || event.data === 'mail.deleted') {
+            changeRef.current(event.data)
           }
         }
 

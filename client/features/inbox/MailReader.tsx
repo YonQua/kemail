@@ -10,7 +10,7 @@ import {
   Image as ImageIcon,
   MailOpen,
   Paperclip,
-  Shield,
+  ImageOff,
   SlidersHorizontal,
   Trash2,
   X,
@@ -44,9 +44,10 @@ interface MailReaderProps {
 
 type RenderMode = 'html' | 'text' | 'source'
 
-function parseStatusLabel(status?: string): { label: string; tone: string } {
-  if (status === 'parsed') return { label: '已解析', tone: 'chip-green' }
+function parseStatusLabel(status?: string) {
+  if (status === 'parsed') return null
   if (status === 'parsed_source_truncated') return { label: '已解析，原文未保存', tone: 'chip-green' }
+  if (status === 'parse_skipped_source_truncated') return { label: '已跳过解析，原文未保存', tone: 'chip-warning' }
   if (status === 'too_large') return { label: '超大邮件', tone: 'chip-warning' }
   if (status === 'parse_skipped') return { label: '已跳过解析', tone: 'chip-warning' }
   return { label: status || '未知状态', tone: 'chip-neutral' }
@@ -121,6 +122,11 @@ export const MailReader = memo(function MailReader({
     [currentDetail?.content?.html]
   )
   const hasRemote = showHtml && htmlHasRemote
+  const imageAction = allowRemote ? '拦截图片' : '加载图片'
+  const addresses = [
+    { label: '发件人', field: 'from', display: senderDisplay, address: senderAddress },
+    { label: '收件人', field: 'to', display: recipientDisplay, address: recipientDisplay },
+  ] as const
 
   return (
     <section
@@ -177,87 +183,54 @@ export const MailReader = memo(function MailReader({
               <h2 className="reader-subject">{currentDetail.subject || '无主题'}</h2>
 
               <div className="reader-mobile-summary">
-                <span className="reader-mobile-sender">{senderDisplay}</span>
+                <span className="reader-mobile-sender" title={senderDisplay}>发件人：{senderDisplay}</span>
                 <span className="tabular reader-mobile-time">
-                  {formatDateFull(currentDetail.received_at).slice(5, 16)}
+                  时间：{formatDateFull(currentDetail.received_at).slice(5, 16)}
                 </span>
               </div>
 
               <div className="reader-meta-grid">
-                <div className="reader-meta-item">
-                  <span className="reader-meta-label">收件人：</span>
-                  <span className="mono reader-address-value">{recipientDisplay}</span>
-                  {recipientDisplay && (
-                    <>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm reader-icon-action"
-                        onClick={() => void copyValue(recipientDisplay, '收件人')}
-                        title="复制收件人"
-                        aria-label="复制收件人"
-                      >
-                        <Copy size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm reader-icon-action"
-                        onClick={() => onFilterAddress('to', recipientDisplay)}
-                        title="筛选此收件人"
-                        aria-label="筛选此收件人"
-                      >
-                        <Filter size={12} />
-                      </button>
-                    </>
-                  )}
-                </div>
-
-                <div className="reader-meta-item">
-                  <span className="reader-meta-label">发件人：</span>
-                  <span className="mono reader-address-value">{senderDisplay}</span>
-                  {senderAddress && (
-                    <>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm reader-icon-action"
-                        onClick={() => void copyValue(senderAddress, '发件人')}
-                        title="复制发件人"
-                        aria-label="复制发件人"
-                      >
-                        <Copy size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm reader-icon-action"
-                        onClick={() => onFilterAddress('from', senderAddress)}
-                        title="筛选此发件人"
-                        aria-label="筛选此发件人"
-                      >
-                        <Filter size={12} />
-                      </button>
-                    </>
-                  )}
-                </div>
-
-                <div className="reader-meta-item">
-                  <span className="reader-meta-label">收件时间：</span>
-                  <span className="tabular" style={{ color: 'var(--text-secondary)' }}>
-                    {formatDateFull(currentDetail.received_at)}
-                  </span>
-                </div>
-
-                <div className="reader-meta-item" style={{ gap: 8 }}>
-                  <span className="reader-meta-label">邮件 ID：</span>
-                  <span className="mono tabular" style={{ color: 'var(--text-secondary)' }}>
-                    {currentDetail.id}
-                  </span>
-                  <span className={`chip ${statusBadge.tone}`}>{statusBadge.label}</span>
+                {addresses.map(({ label, field, display, address }) => (
+                  <div key={field} className="reader-meta-item">
+                    <span className="reader-meta-label">{label}：</span>
+                    <span className="reader-address-value" title={display}>{display}</span>
+                    {address && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-ghost reader-icon-action"
+                          onClick={() => void copyValue(address, label)}
+                          title={`复制${label}`}
+                          aria-label={`复制${label}`}
+                        >
+                          <Copy size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost reader-icon-action"
+                          onClick={() => onFilterAddress(field, address)}
+                          title={`筛选此${label}`}
+                          aria-label={`筛选此${label}`}
+                        >
+                          <Filter size={13} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ))}
+                <time className="reader-time tabular" dateTime={currentDetail.received_at} title="收件时间">
+                  <span className="reader-meta-label">时间：</span>{formatDateFull(currentDetail.received_at)}
+                </time>
+                <div className="reader-message-id">
+                  <span className="tabular"><span className="reader-meta-label">ID：</span>{currentDetail.id}</span>
+                  {statusBadge && <span className={`chip ${statusBadge.tone}`}>{statusBadge.label}</span>}
                 </div>
               </div>
             </div>
 
               <div className={`reader-action-bar${mobileDetailsOpen ? ' mobile-expanded' : ''}`}>
                 <div className="reader-action-left">
-                  <div className="reader-view-tabs" role="tablist" aria-label="正文视图切换">
+                  <div className="segmented reader-view-tabs" role="tablist" aria-label="正文视图切换">
                     {Boolean(currentDetail.content?.html) && (
                       <button
                         type="button"
@@ -266,7 +239,7 @@ export const MailReader = memo(function MailReader({
                         className={renderMode === 'html' ? 'active' : ''}
                         onClick={() => setRenderMode('html')}
                       >
-                        HTML 视图
+                        HTML
                       </button>
                     )}
                     <button
@@ -276,7 +249,7 @@ export const MailReader = memo(function MailReader({
                       className={renderMode === 'text' ? 'active' : ''}
                       onClick={() => setRenderMode('text')}
                     >
-                      纯文本视图
+                      纯文本
                     </button>
                     {canAdmin && currentDetail.source_available && (
                       <button
@@ -292,91 +265,92 @@ export const MailReader = memo(function MailReader({
                     )}
                   </div>
 
-                  <div className="reader-secondary-actions">
-                    {canAdmin && onCreateCleanupRule && (
-                      <button
-                        type="button"
-                        className="btn btn-sm reader-delete-btn"
-                        onClick={() => onCreateCleanupRule(currentDetail)}
-                      >
-                        <SlidersHorizontal size={13} />
-                        <span>设为清理规则</span>
-                      </button>
-                    )}
-
-                    {canAdmin && (
-                      <button
-                        type="button"
-                        className="btn btn-danger btn-sm reader-delete-btn reader-desktop-delete"
-                        onClick={() => onDeleteMail(currentDetail)}
-                      >
-                        <Trash2 size={13} />
-                        <span>删除邮件</span>
-                      </button>
-                    )}
-
-                    {mailTagRecords.map((tag) => (
-                      <span key={tag.id} className="chip chip-neutral">
-                        {tag.name}
-                        {canAdmin && activeMail && (
-                          <button
-                            type="button"
-                            style={{
-                              border: 'none',
-                              background: 'transparent',
-                              padding: 0,
-                              display: 'inline-flex',
-                            }}
-                            disabled={tagBusy}
-                            onClick={() => void onRemoveTag(activeMail.id, tag.id)}
-                            aria-label={`移除标签 ${tag.name}`}
-                          >
-                            <X size={11} />
-                          </button>
-                        )}
-                      </span>
-                    ))}
-
-                    {canAdmin && (
-                      <form
-                        onSubmit={handleTagSubmit}
-                        style={{ display: 'inline-flex', alignItems: 'center' }}
-                      >
-                        <input
-                          className="input tag-input-inline"
-                          list={tagSuggestionsId}
-                          value={tagInput}
-                          onChange={(e) => setTagInput(e.target.value)}
-                          placeholder="添加标签，回车确认"
-                          aria-label="添加收件地址标签"
-                          disabled={tagBusy}
-                        />
-                        <datalist id={tagSuggestionsId}>
-                          {suggestedTags.map((tag) => (
-                            <option key={tag.id} value={tag.name} />
-                          ))}
-                        </datalist>
-                      </form>
-                    )}
-                  </div>
-                </div>
-
-                {hasRemote && (
-                  <div className="reader-remote-bar">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                      <Shield size={13} />
-                      {allowRemote ? '已允许远程图片' : '已拦截远程图片'}
-                    </span>
+                  {hasRemote && (
                     <button
                       type="button"
-                      className="btn btn-sm"
+                      className="btn btn-ghost btn-sm reader-image-toggle"
+                      aria-label={imageAction}
+                      aria-pressed={allowRemote}
+                      title={allowRemote ? '重新拦截本封邮件的远程图片' : '仅为本封邮件加载远程图片'}
                       onClick={() => setAllowRemoteForId(allowRemote ? null : currentDetail.id)}
                     >
-                      <ImageIcon size={13} />
-                      <span>{allowRemote ? '重新拦截' : '加载远程图片'}</span>
+                      {allowRemote ? <ImageOff size={15} /> : <ImageIcon size={15} />}
+                      <span>{imageAction}</span>
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
+
+                <div className="reader-secondary-actions">
+                  {mailTagRecords.map((tag) => (
+                    <span key={tag.id} className="chip chip-neutral">
+                      {tag.name}
+                      {canAdmin && activeMail && (
+                        <button
+                          type="button"
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            padding: 0,
+                            display: 'inline-flex',
+                          }}
+                          disabled={tagBusy}
+                          onClick={() => void onRemoveTag(activeMail.id, tag.id)}
+                          aria-label={`移除标签 ${tag.name}`}
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+
+                  {canAdmin && (
+                    <form
+                      onSubmit={handleTagSubmit}
+                      style={{ display: 'inline-flex', alignItems: 'center' }}
+                    >
+                      <input
+                        className="input tag-input-inline"
+                        list={tagSuggestionsId}
+                        value={tagInput}
+                        onChange={(e) => setTagInput(e.target.value)}
+                        placeholder="+ 添加标签"
+                        title="输入标签后按回车确认"
+                        aria-label="添加收件地址标签"
+                        disabled={tagBusy}
+                      />
+                      <datalist id={tagSuggestionsId}>
+                        {suggestedTags.map((tag) => (
+                          <option key={tag.id} value={tag.name} />
+                        ))}
+                      </datalist>
+                    </form>
+                  )}
+
+                  {canAdmin && onCreateCleanupRule && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm reader-rule-btn"
+                      title="设为清理规则"
+                      aria-label="设为清理规则"
+                      onClick={() => onCreateCleanupRule(currentDetail)}
+                    >
+                      <SlidersHorizontal size={13} />
+                      <span>清理规则</span>
+                    </button>
+                  )}
+
+                  {canAdmin && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon reader-desktop-delete"
+                      title="删除邮件"
+                      aria-label="删除邮件"
+                      onClick={() => onDeleteMail(currentDetail)}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  )}
+                </div>
               </div>
 
               {currentDetail.attachments && currentDetail.attachments.length > 0 && (

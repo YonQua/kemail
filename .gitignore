@@ -9,6 +9,7 @@ node_modules/
 venv/
 *.log
 .dev.vars
+.dev.vars.*
 .env
 .env.local
 .env.*

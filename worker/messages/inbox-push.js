@@ -41,10 +41,11 @@ export function openInboxSocket(env) {
   }) : jsonResponse({ ok: false, code: 'inbox_push_disabled', error: 'Inbox push unavailable' }, 503)
 }
 
-export async function notifyInbox(env) {
+export async function notifyInbox(env, event = 'mail.arrived') {
   const target = hub(env)
   if (!target) return
-  const response = await target.fetch('https://inbox.internal/notify', { method: 'POST' })
+  const path = event === 'mail.deleted' ? '/notify/deleted' : '/notify'
+  const response = await target.fetch(`https://inbox.internal${path}`, { method: 'POST' })
   if (!response.ok) throw new Error('Inbox notification failed')
 }
 
@@ -66,10 +67,11 @@ export class InboxPush {
 
   fetch(request) {
     const path = new URL(request.url).pathname
-    if (path === '/notify' && request.method === 'POST') {
+    if ((path === '/notify' || path === '/notify/deleted') && request.method === 'POST') {
+      const event = path === '/notify/deleted' ? 'mail.deleted' : 'mail.arrived'
       for (const socket of this.activeSockets()) {
         try {
-          socket.send('mail.arrived')
+          socket.send(event)
         } catch {
           this.closeSocket(socket, 1011)
         }

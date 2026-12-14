@@ -29,8 +29,7 @@ async function respondWithAnalysisCache(cacheKey, producer) {
   return jsonResponse(payload, 200, analysisCacheHeaders())
 }
 
-export async function handleAnalysisSummaryRequest({ env, url }) {
-  const path = url.pathname
+export async function handleAnalysisSummaryRequest({ env }) {
   try {
     return await respondWithAnalysisCache('summary', async () => {
       const currentSummary = await readCurrentMailboxSummary(env)
@@ -81,13 +80,12 @@ export async function handleAnalysisSummaryRequest({ env, url }) {
         503
       )
     }
-    logError('Analysis summary failed', error, { path })
+    logError('Analysis summary failed', error)
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
 export async function handleAnalysisTrendRequest({ url, env }) {
-  const path = url.pathname
   const days = parseAnalysisDays(url, 14)
 
   try {
@@ -121,13 +119,12 @@ export async function handleAnalysisTrendRequest({ url, env }) {
         503
       )
     }
-    logError('Analysis trend failed', error, { path, days })
+    logError('Analysis trend failed', error, { days })
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
 export async function handleAnalysisSendersRequest({ url, env }) {
-  const path = url.pathname
   const limit = parseMessageLimit(url.searchParams.get('limit'))
   const days = parseAnalysisDays(url, 14)
 
@@ -160,7 +157,7 @@ export async function handleAnalysisSendersRequest({ url, env }) {
         503
       )
     }
-    logError('Analysis senders failed', error, { path, limit, days })
+    logError('Analysis senders failed', error, { limit, days })
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }

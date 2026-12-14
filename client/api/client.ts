@@ -1,8 +1,5 @@
 const AUTH_STORAGE_VERSION = 1
-const AUTH_STORAGE_KEYS = {
-  session: 'kemail.console.auth.session',
-  persistent: 'kemail.console.auth.persistent',
-} as const
+const AUTH_SESSION_KEY = 'kemail.console.auth.session'
 
 export class ApiError extends Error {
   status: number
@@ -27,9 +24,18 @@ export function isCredentialRejectedError(error: unknown): boolean {
   return false
 }
 
-function parseStoredPayload(raw: string | null): string {
-  if (!raw || !raw.trim()) return ''
+export function clearLegacyAuthToken(): void {
   try {
+    window.localStorage.removeItem('kemail.console.auth.persistent')
+  } catch {
+    // Local storage may be blocked independently of session storage.
+  }
+}
+
+export function readStoredAuthToken(): string {
+  try {
+    const raw = window.sessionStorage.getItem(AUTH_SESSION_KEY)
+    if (!raw) return ''
     const parsed = JSON.parse(raw) as { version?: number; token?: unknown }
     if (parsed?.version !== AUTH_STORAGE_VERSION) return ''
     return String(parsed.token || '').trim()
@@ -38,43 +44,20 @@ function parseStoredPayload(raw: string | null): string {
   }
 }
 
-export function readStoredAuthToken(): { token: string; remember: boolean } | null {
+export function persistStoredAuthToken(token: string): void {
   try {
-    const sessionToken = parseStoredPayload(window.sessionStorage.getItem(AUTH_STORAGE_KEYS.session))
-    const persistentToken = parseStoredPayload(window.localStorage.getItem(AUTH_STORAGE_KEYS.persistent))
-    if (sessionToken) {
-      return { token: sessionToken, remember: sessionToken === persistentToken }
-    }
-    if (persistentToken) {
-      return { token: persistentToken, remember: true }
-    }
+    window.sessionStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({ version: AUTH_STORAGE_VERSION, token }))
+  } catch {
+    // Continue with the in-memory session if storage is unavailable.
+    clearStoredAuthToken()
+  }
+}
+
+export function clearStoredAuthToken(): void {
+  try {
+    window.sessionStorage.removeItem(AUTH_SESSION_KEY)
   } catch {
     // Storage may be unavailable in restricted contexts.
-  }
-  return null
-}
-
-export function persistStoredAuthToken(token: string, remember: boolean): void {
-  clearStoredAuthTokens()
-  const normalized = token.trim()
-  if (!normalized) return
-  const payload = JSON.stringify({ version: AUTH_STORAGE_VERSION, token: normalized })
-  try {
-    window.sessionStorage.setItem(AUTH_STORAGE_KEYS.session, payload)
-    if (remember) {
-      window.localStorage.setItem(AUTH_STORAGE_KEYS.persistent, payload)
-    }
-  } catch {
-    // Ignore quota or privacy mode errors.
-  }
-}
-
-export function clearStoredAuthTokens(): void {
-  try {
-    window.sessionStorage.removeItem(AUTH_STORAGE_KEYS.session)
-    window.localStorage.removeItem(AUTH_STORAGE_KEYS.persistent)
-  } catch {
-    // Ignore storage errors.
   }
 }
 

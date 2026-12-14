@@ -67,8 +67,7 @@ function validateRuleInput(rule) {
   return ''
 }
 
-export async function getGovernanceSettings({ request, env, url }) {
-  const path = url.pathname
+export async function getGovernanceSettings({ request, env }) {
   try {
     const settings = await readGovernanceSettings(env)
     return jsonResponse({ ok: true, settings })
@@ -76,15 +75,14 @@ export async function getGovernanceSettings({ request, env, url }) {
     if (error instanceof GovernanceTablesMissingError) {
       return governanceMigrationRequiredResponse()
     }
-    logError('Governance settings request failed', error, { path, method: request.method })
+    logError('Governance settings request failed', error, { method: request.method })
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
-export async function updateGovernanceSettingsRequest({ request, env, url }) {
-  const path = url.pathname
+export async function updateGovernanceSettingsRequest({ request, env }) {
   try {
-    const payload = await parseJsonPayload(request, path, 'Governance settings')
+    const payload = await parseJsonPayload(request, 'Governance settings')
     if (payload == null) {
       return jsonResponse({ ok: false, error: 'Invalid request body' }, 400)
     }
@@ -122,13 +120,12 @@ export async function updateGovernanceSettingsRequest({ request, env, url }) {
     if (error instanceof GovernanceTablesMissingError) {
       return governanceMigrationRequiredResponse()
     }
-    logError('Governance settings request failed', error, { path, method: request.method })
+    logError('Governance settings request failed', error, { method: request.method })
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
-export async function handleGovernanceStatusRequest({ request, env, url }) {
-  const path = url.pathname
+export async function handleGovernanceStatusRequest({ env }) {
   try {
     const settings = await readGovernanceSettings(env)
     const [totalRules, enabledRules] = await Promise.all([
@@ -143,13 +140,12 @@ export async function handleGovernanceStatusRequest({ request, env, url }) {
     if (error instanceof GovernanceTablesMissingError) {
       return governanceMigrationRequiredResponse()
     }
-    logError('Governance status request failed', error, { path })
+    logError('Governance status request failed', error)
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
-export async function handleGovernanceRetentionRunRequest({ env, url }) {
-  const path = url.pathname
+export async function handleGovernanceRetentionRunRequest({ env }) {
   try {
     const result = await executeRetentionCleanup(env)
     return jsonResponse({ ok: true, result })
@@ -157,13 +153,12 @@ export async function handleGovernanceRetentionRunRequest({ env, url }) {
     if (error instanceof GovernanceTablesMissingError) {
       return governanceMigrationRequiredResponse()
     }
-    logError('Governance retention run failed', error, { path })
+    logError('Governance retention run failed', error)
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
-export async function getCleanupRules({ request, env, url }) {
-  const path = url.pathname
+export async function getCleanupRules({ request, env }) {
   try {
     const rules = await listCleanupRules(env)
     return jsonResponse({ ok: true, rules })
@@ -171,15 +166,14 @@ export async function getCleanupRules({ request, env, url }) {
     if (error instanceof GovernanceTablesMissingError) {
       return governanceMigrationRequiredResponse()
     }
-    logError('Cleanup rules request failed', error, { path, method: request.method })
+    logError('Cleanup rules request failed', error, { method: request.method })
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
-export async function createCleanupRule({ request, env, url }) {
-  const path = url.pathname
+export async function createCleanupRule({ request, env }) {
   try {
-    const payload = await parseJsonPayload(request, path, 'Cleanup rules create')
+    const payload = await parseJsonPayload(request, 'Cleanup rules create')
     if (payload == null) {
       return jsonResponse({ ok: false, error: 'Invalid request body' }, 400)
     }
@@ -196,15 +190,14 @@ export async function createCleanupRule({ request, env, url }) {
     if (error instanceof GovernanceTablesMissingError) {
       return governanceMigrationRequiredResponse()
     }
-    logError('Cleanup rules request failed', error, { path, method: request.method })
+    logError('Cleanup rules request failed', error, { method: request.method })
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
-export async function handleCleanupRulePreviewRequest({ request, env, url }) {
-  const path = url.pathname
+export async function handleCleanupRulePreviewRequest({ request, env }) {
   try {
-    const payload = await parseJsonPayload(request, path, 'Cleanup rule preview')
+    const payload = await parseJsonPayload(request, 'Cleanup rule preview')
     if (payload == null) {
       return jsonResponse({ ok: false, error: 'Invalid request body' }, 400)
     }
@@ -229,13 +222,12 @@ export async function handleCleanupRulePreviewRequest({ request, env, url }) {
     if (error instanceof GovernanceTablesMissingError) {
       return governanceMigrationRequiredResponse()
     }
-    logError('Cleanup rule preview failed', error, { path })
+    logError('Cleanup rule preview failed', error)
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
-export async function handleCleanupRulesRunRequest({ env, url }) {
-  const path = url.pathname
+export async function handleCleanupRulesRunRequest({ env }) {
   try {
     const result = await executeCleanupRules(env, {
       onlyEnabled: true,
@@ -248,13 +240,12 @@ export async function handleCleanupRulesRunRequest({ env, url }) {
     if (error instanceof GovernanceTablesMissingError) {
       return governanceMigrationRequiredResponse()
     }
-    logError('Cleanup rules run failed', error, { path })
+    logError('Cleanup rules run failed', error)
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
-export async function deleteCleanupRuleRequest({ request, env, url, params }) {
-  const path = url.pathname
+export async function deleteCleanupRuleRequest({ request, env, params }) {
   const id = params.id
   try {
     const existing = await selectCleanupRuleById(env, id)
@@ -267,16 +258,15 @@ export async function deleteCleanupRuleRequest({ request, env, url, params }) {
     if (error instanceof GovernanceTablesMissingError) {
       return governanceMigrationRequiredResponse()
     }
-    logError('Cleanup rule detail request failed', error, { path, id, method: request.method })
+    logError('Cleanup rule detail request failed', error, { method: request.method })
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
-export async function updateCleanupRuleRequest({ request, env, url, params }) {
-  const path = url.pathname
+export async function updateCleanupRuleRequest({ request, env, params }) {
   const id = params.id
   try {
-    const payload = await parseJsonPayload(request, path, 'Cleanup rule update')
+    const payload = await parseJsonPayload(request, 'Cleanup rule update')
     if (payload == null) {
       return jsonResponse({ ok: false, error: 'Invalid request body' }, 400)
     }
@@ -298,13 +288,12 @@ export async function updateCleanupRuleRequest({ request, env, url, params }) {
     if (error instanceof GovernanceTablesMissingError) {
       return governanceMigrationRequiredResponse()
     }
-    logError('Cleanup rule detail request failed', error, { path, id, method: request.method })
+    logError('Cleanup rule detail request failed', error, { method: request.method })
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }
 
-export async function handleCleanupRuleRunRequest({ env, url, params }) {
-  const path = url.pathname
+export async function handleCleanupRuleRunRequest({ env, params }) {
   const id = params.id
   try {
     const rule = await selectCleanupRuleById(env, id)
@@ -321,7 +310,7 @@ export async function handleCleanupRuleRunRequest({ env, url, params }) {
     if (error instanceof GovernanceTablesMissingError) {
       return governanceMigrationRequiredResponse()
     }
-    logError('Cleanup rule run failed', error, { path, id })
+    logError('Cleanup rule run failed', error)
     return jsonResponse({ ok: false, error: 'Internal error' }, 500)
   }
 }

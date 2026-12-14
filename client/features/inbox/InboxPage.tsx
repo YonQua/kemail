@@ -153,7 +153,8 @@ export function InboxPage({
         const list = (data.messages || []).map((m) =>
           batchedRead.isConfirmed(m.id) ? { ...m, is_read: 1 } : m
         )
-        setMails(targetQuery.unread ? list.filter((m) => !m.is_read) : list)
+        const visible = targetQuery.unread ? list.filter((m) => !m.is_read) : list
+        setMails(visible)
         if (Number.isFinite(data.page_info?.total_count)) {
           setServerTotal(Number(data.page_info?.total_count))
         }
@@ -164,15 +165,15 @@ export function InboxPage({
         }
 
         const currentActive = activeMailRef.current
-        const matched = currentActive ? list.find((m) => m.id === currentActive.id) : null
+        const matched = currentActive ? visible.find((m) => m.id === currentActive.id) : null
         if (matched) {
           if (hasLoadedDetail(matched.id)) {
             syncActiveSummary(matched)
           } else {
             void loadDetail(matched)
           }
-        } else if (list[0]) {
-          void loadDetail(list[0])
+        } else if (visible[0]) {
+          void loadDetail(visible[0])
         } else {
           clearDetail()
           setMobileDrawerOpen(false)
@@ -204,7 +205,7 @@ export function InboxPage({
     ]
   )
 
-  const refreshInBackground = useCallback(async () => {
+  const refreshInBackground = useCallback(async (arrivalsOnly = false) => {
     if (!active || document.visibilityState !== 'visible') return
     if (busyRef.current.isRefreshing || busyRef.current.loadingMore) {
       pendingBgRefreshRef.current = true
@@ -222,34 +223,13 @@ export function InboxPage({
       const targetQuery = queryRef.current
       const isDeepPaged = mailsRef.current.length > PAGE_SIZE
 
-      if (isDeepPaged) {
-        const probe = await listMessages(
-          token,
-          buildListPath(targetQuery, {
-            limit: 1,
-            afterId: latestIdRef.current,
-            includeTotal: false,
-          }),
-          { signal: controller.signal }
-        )
-        if (controller.signal.aborted || reqToken !== requestTokenRef.current) return
-        if (probe.unchanged === true) {
-          if (Number.isSafeInteger(probe.latest_id)) latestIdRef.current = probe.latest_id as number
-          return
-        }
-        if (Array.isArray(probe.messages) && probe.messages.length > 0) {
-          if (Number.isSafeInteger(probe.latest_id)) latestIdRef.current = probe.latest_id as number
-          setHasNewMailHint(true)
-        }
-        return
-      }
-
+      // Only new-mail events can safely skip a page whose latest ID has not advanced.
       const data = await listMessages(
         token,
         buildListPath(targetQuery, {
-          limit: PAGE_SIZE,
-          afterId: latestIdRef.current,
-          includeTotal: true,
+          limit: isDeepPaged ? 1 : PAGE_SIZE,
+          afterId: arrivalsOnly ? latestIdRef.current : null,
+          includeTotal: !isDeepPaged || !arrivalsOnly,
         }),
         { signal: controller.signal }
       )
@@ -259,6 +239,17 @@ export function InboxPage({
         return
       }
       if (!Array.isArray(data.messages)) return
+
+      if (isDeepPaged) {
+        const total = data.page_info?.total_count
+        if (total !== undefined && total < serverTotal) {
+          await fetchMails(targetQuery)
+        } else if (data.messages.length && (arrivalsOnly || Number(total) > serverTotal)) {
+          if (Number.isSafeInteger(data.latest_id)) latestIdRef.current = data.latest_id as number
+          setHasNewMailHint(true)
+        }
+        return
+      }
 
       const normalized = data.messages.map((m) =>
         batchedRead.isConfirmed(m.id) ? { ...m, is_read: 1 } : m
@@ -281,11 +272,15 @@ export function InboxPage({
       })
 
       const activeId = activeMailRef.current?.id
-      if (activeId) {
-        const updatedActive = finalList.find((m) => m.id === activeId)
-        if (updatedActive) syncActiveSummary(updatedActive)
-      } else if (finalList.length > 0) {
-        void loadDetail(finalList[0])
+      const updatedActive = finalList.find((m) => m.id === activeId)
+      if (updatedActive) {
+        syncActiveSummary(updatedActive)
+      } else if (!activeId || !arrivalsOnly) {
+        if (finalList.length) void loadDetail(finalList[0])
+        else {
+          clearDetail()
+          setMobileDrawerOpen(false)
+        }
       }
     } catch {
       // Background errors retry silently on next tick.
@@ -293,7 +288,7 @@ export function InboxPage({
       clearTimeout(timeout)
       if (bgAbortRef.current === controller) bgAbortRef.current = null
     }
-  }, [active, activeMailRef, batchedRead, loadDetail, syncActiveSummary, token])
+  }, [active, activeMailRef, batchedRead, clearDetail, fetchMails, loadDetail, serverTotal, syncActiveSummary, token])
 
   bgRefreshRef.current = refreshInBackground
 

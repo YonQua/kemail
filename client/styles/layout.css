@@ -101,16 +101,6 @@
   right: 4px;
 }
 
-.auth-remember {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--text-secondary);
-  margin-bottom: 18px;
-  user-select: none;
-}
-
 .auth-error {
   margin-bottom: 14px;
   padding: 9px 12px;

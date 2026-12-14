@@ -4,25 +4,16 @@ import { Eye, EyeOff, KeyRound, Mail } from 'lucide-react'
 interface AuthGateProps {
   loading: boolean
   error: string
-  initialKey: string
-  initialRemember: boolean
-  onLogin: (apiKey: string, remember: boolean) => Promise<void>
+  onLogin: (apiKey: string) => Promise<void>
 }
 
-export function AuthGate({
-  loading,
-  error,
-  initialKey,
-  initialRemember,
-  onLogin,
-}: AuthGateProps) {
-  const [apiKey, setApiKey] = useState(initialKey)
-  const [remember, setRemember] = useState(initialRemember)
+export function AuthGate({ loading, error, onLogin }: AuthGateProps) {
+  const [apiKey, setApiKey] = useState('')
   const [visible, setVisible] = useState(false)
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
-    await onLogin(apiKey, remember)
+    await onLogin(apiKey)
   }
 
   return (
@@ -62,15 +53,6 @@ export function AuthGate({
             </button>
           </div>
         </div>
-
-        <label className="auth-remember">
-          <input
-            type="checkbox"
-            checked={remember}
-            onChange={(event) => setRemember(event.target.checked)}
-          />
-          <span>在此设备记住登录状态</span>
-        </label>
 
         {error && (
           <div className="auth-error" role="alert">

@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Mail, RefreshCw } from 'lucide-react'
 import {
-  clearStoredAuthTokens,
+  clearLegacyAuthToken,
+  clearStoredAuthToken,
   isCredentialRejectedError,
   persistStoredAuthToken,
   readStoredAuthToken,
@@ -56,14 +57,9 @@ function PageFallback() {
 }
 
 export function App() {
-  const [initialAuth] = useState(() => readStoredAuthToken())
-  const [token, setToken] = useState('')
-  const [authorized, setAuthorized] = useState(false)
-  const [canAdmin, setCanAdmin] = useState(false)
-  const [authLoading, setAuthLoading] = useState(Boolean(initialAuth?.token))
-  const [restoringSession, setRestoringSession] = useState(Boolean(initialAuth?.token))
+  const [session, setSession] = useState<{ token: string; initialPage: MailListResponse } | null>(null)
+  const [authPhase, setAuthPhase] = useState<'restoring' | 'submitting' | 'idle'>('restoring')
   const [authError, setAuthError] = useState('')
-  const [initialPage, setInitialPage] = useState<MailListResponse | null>(null)
 
   const [activeTab, setActiveTab] = useState<TabId>(getInitialTab)
   const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme)
@@ -104,36 +100,29 @@ export function App() {
   }, [])
 
   const performLogin = useCallback(
-    async (rawKey: string, remember: boolean, options: { restore?: boolean } = {}) => {
+    async (rawKey: string, options: { restore?: boolean } = {}) => {
       const trimmed = rawKey.trim()
       if (!trimmed) {
         if (!options.restore) setAuthError('请输入 API Key')
-        setRestoringSession(false)
         return
       }
       const gen = ++authGenRef.current
-      setAuthLoading(true)
+      if (!options.restore) setAuthPhase('submitting')
       setAuthError('')
       try {
         const data = await listMessages(trimmed, '/api/admin/messages?limit=50&sort=desc')
         if (gen !== authGenRef.current) return
-        const isAdmin = Boolean(data?.permissions?.admin)
-        setToken(trimmed)
-        setCanAdmin(isAdmin)
-        if (!isAdmin) {
+        if (!data.permissions?.admin) {
           setActiveTab((prev) => (prev === 'domains' || prev === 'governance' ? 'inbox' : prev))
         }
-        setInitialPage(data)
-        setAuthorized(true)
+        setSession({ token: trimmed, initialPage: data })
         if (!options.restore) {
-          persistStoredAuthToken(trimmed, remember)
+          persistStoredAuthToken(trimmed)
         }
       } catch (error) {
         if (gen !== authGenRef.current) return
         const rejected = isCredentialRejectedError(error)
-        setAuthorized(false)
-        setCanAdmin(false)
-        if (rejected) clearStoredAuthTokens()
+        if (rejected) clearStoredAuthToken()
         if (options.restore) {
           setAuthError(
             rejected ? '已保存的密钥已失效，请重新输入' : '自动登录失败，请检查网络后重试'
@@ -146,37 +135,34 @@ export function App() {
           )
         }
       } finally {
-        if (gen === authGenRef.current) {
-          setAuthLoading(false)
-          setRestoringSession(false)
-        }
+        if (gen === authGenRef.current) setAuthPhase('idle')
       }
     },
     []
   )
 
   useEffect(() => {
-    if (initialAuth?.token) {
-      void performLogin(initialAuth.token, initialAuth.remember, { restore: true })
+    clearLegacyAuthToken()
+    const saved = readStoredAuthToken()
+    if (saved) {
+      void performLogin(saved, { restore: true })
+    } else {
+      setAuthPhase('idle')
     }
-  }, [initialAuth, performLogin])
+  }, [performLogin])
 
   const handleLogout = () => {
     authGenRef.current += 1
-    clearStoredAuthTokens()
-    setAuthorized(false)
-    setRestoringSession(false)
-    setToken('')
-    setCanAdmin(false)
-    setInitialPage(null)
+    clearStoredAuthToken()
+    setSession(null)
     setActiveTab('inbox')
     setPushStatus('disconnected')
     setNotices([])
     setAuthError('')
   }
 
-  if (!authorized) {
-    if (restoringSession) {
+  if (!session) {
+    if (authPhase === 'restoring') {
       return (
         <div className="session-restore-screen" role="status" aria-live="polite">
           <div className="session-restore-inner">
@@ -193,15 +179,15 @@ export function App() {
     }
     return (
       <AuthGate
-        loading={authLoading}
+        loading={authPhase === 'submitting'}
         error={authError}
-        initialKey={initialAuth?.token || ''}
-        initialRemember={initialAuth?.remember ?? false}
-        onLogin={(key, remember) => performLogin(key, remember)}
+        onLogin={performLogin}
       />
     )
   }
 
+  const { token, initialPage } = session
+  const canAdmin = Boolean(initialPage.permissions?.admin)
   return (
     <AppShell
       activeTab={activeTab}

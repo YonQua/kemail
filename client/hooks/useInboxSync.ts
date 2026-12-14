@@ -8,7 +8,7 @@ interface UseInboxSyncOptions {
   active: boolean
   token: string
   refreshNonce: number
-  onBackgroundRefresh: () => Promise<void>
+  onBackgroundRefresh: (arrivalsOnly?: boolean) => Promise<void>
   onFullRefresh: () => Promise<void>
   onStatusChange: (status: PushStatus) => void
 }
@@ -40,15 +40,17 @@ export function useInboxSync({
     }
   }, [])
 
-  const scheduleCoalescedRefresh = useCallback(() => {
-    if (coalesceTimerRef.current) return
+  const scheduleCoalescedRefresh = useCallback((arrivalsOnly: boolean) => {
+    // A reconnect must also reconcile deletions missed while offline.
+    if (coalesceTimerRef.current && arrivalsOnly) return
+    clearCoalesceTimer()
     const delay = Math.max(500, lastPushAtRef.current + 5000 - Date.now())
     coalesceTimerRef.current = setTimeout(() => {
       coalesceTimerRef.current = null
       lastPushAtRef.current = Date.now()
-      void bgRefreshRef.current()
+      void bgRefreshRef.current(arrivalsOnly)
     }, delay)
-  }, [])
+  }, [clearCoalesceTimer])
 
   useEffect(() => {
     const onVisibility = () => {
@@ -70,7 +72,14 @@ export function useInboxSync({
   const pushStatus = useInboxPush({
     enabled: active && pageVisible,
     token,
-    onMailArrived: scheduleCoalescedRefresh,
+    onInboxChange(event) {
+      if (event === 'mail.deleted') {
+        clearCoalesceTimer()
+        void fullRefreshRef.current()
+      } else {
+        scheduleCoalescedRefresh(event === 'mail.arrived')
+      }
+    },
   })
 
   useEffect(() => {

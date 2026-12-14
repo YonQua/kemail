@@ -22,7 +22,7 @@ function isCloudflareTokenMissing(error) {
   return String(error?.message || '') === 'CLOUDFLARE_API_TOKEN is not configured'
 }
 
-function handleDomainError(error, logLabel, fallbackMessage, context) {
+function handleDomainError(error, logLabel, fallbackMessage) {
   if (error instanceof DomainServiceError) {
     return jsonResponse({ ok: false, error: error.message }, error.status)
   }
@@ -35,7 +35,7 @@ function handleDomainError(error, logLabel, fallbackMessage, context) {
   if (isCloudflareTokenMissing(error)) {
     return jsonResponse({ ok: false, error: 'CLOUDFLARE_API_TOKEN 未配置' }, 503)
   }
-  logError(logLabel, error, context)
+  logError(logLabel, error)
   return jsonResponse({ ok: false, error: fallbackMessage }, 500)
 }
 
@@ -48,31 +48,26 @@ async function readMailboxOptions(request) {
   }
 }
 
-export async function handleManagedDomainsRequest({ env, url }) {
+export async function handleManagedDomainsRequest({ env }) {
   try {
     const domains = await listManagedDomains(env)
     return jsonResponse({ ok: true, domains })
   } catch (error) {
-    return handleDomainError(error, 'Managed domains query failed', 'Internal error', {
-      path: url.pathname,
-    })
+    return handleDomainError(error, 'Managed domains query failed', 'Internal error')
   }
 }
 
-export async function handleManagedDomainSyncRequest({ env, url }) {
+export async function handleManagedDomainSyncRequest({ env }) {
   try {
     const result = await syncDomainPool(env)
     return jsonResponse({ ok: true, ...result })
   } catch (error) {
-    return handleDomainError(error, 'Managed domains sync failed', 'Sync failed', {
-      path: url.pathname,
-    })
+    return handleDomainError(error, 'Managed domains sync failed', 'Sync failed')
   }
 }
 
-export async function handleManagedDomainPolicyRequest({ request, env, url, params }) {
-  const path = url.pathname
-  const payload = await parseJsonPayload(request, path, 'Managed domain policy')
+export async function handleManagedDomainPolicyRequest({ request, env, params }) {
+  const payload = await parseJsonPayload(request, 'Managed domain policy')
   if (payload == null) {
     return jsonResponse({ ok: false, error: 'Invalid request body' }, 400)
   }
@@ -81,16 +76,12 @@ export async function handleManagedDomainPolicyRequest({ request, env, url, para
     const domain = await updateSingleDomainPolicy(env, params.zoneId, payload)
     return jsonResponse({ ok: true, domain })
   } catch (error) {
-    return handleDomainError(error, 'Managed domain policy update failed', 'Internal error', {
-      path,
-      zoneId: params.zoneId,
-    })
+    return handleDomainError(error, 'Managed domain policy update failed', 'Internal error')
   }
 }
 
-export async function handleManagedDomainBatchPolicyRequest({ request, env, url }) {
-  const path = url.pathname
-  const payload = await parseJsonPayload(request, path, 'Managed domain batch policy')
+export async function handleManagedDomainBatchPolicyRequest({ request, env }) {
+  const payload = await parseJsonPayload(request, 'Managed domain batch policy')
   if (payload == null) {
     return jsonResponse({ ok: false, error: 'Invalid request body' }, 400)
   }
@@ -99,23 +90,19 @@ export async function handleManagedDomainBatchPolicyRequest({ request, env, url 
     const result = await batchUpdateDomainPolicy(env, payload)
     return jsonResponse({ ok: true, ...result })
   } catch (error) {
-    return handleDomainError(error, 'Managed domain batch policy update failed', 'Internal error', {
-      path,
-    })
+    return handleDomainError(error, 'Managed domain batch policy update failed', 'Internal error')
   }
 }
 
-export async function handleIssuableDomainsRequest({ env, url }) {
+export async function handleIssuableDomainsRequest({ env }) {
   try {
     return jsonResponse({ ok: true, domains: await listIssuableDomains(env) })
   } catch (error) {
-    return handleDomainError(error, 'Issuable domains query failed', 'Internal error', {
-      path: url.pathname,
-    })
+    return handleDomainError(error, 'Issuable domains query failed', 'Internal error')
   }
 }
 
-export async function handleMailboxCreateRequest({ request, env, url }) {
+export async function handleMailboxCreateRequest({ request, env }) {
   const options = await readMailboxOptions(request)
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     return jsonResponse({ ok: false, error: 'Invalid request body' }, 400)
@@ -125,8 +112,6 @@ export async function handleMailboxCreateRequest({ request, env, url }) {
     const mailbox = await issueMailbox(env, options)
     return jsonResponse({ ok: true, mailbox })
   } catch (error) {
-    return handleDomainError(error, 'Managed address generation failed', 'Internal error', {
-      path: url.pathname,
-    })
+    return handleDomainError(error, 'Managed address generation failed', 'Internal error')
   }
 }
