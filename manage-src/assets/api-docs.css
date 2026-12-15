@@ -482,6 +482,7 @@
 
 .docs-view__operations-grid {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   margin-top: 20px;
 }
@@ -636,25 +637,71 @@
   overflow: hidden;
 }
 
-.docs-view__request-examples {
-  display: grid;
-  gap: 12px;
+.docs-view__detail-table th[scope="row"] {
+  white-space: nowrap;
 }
 
-.docs-view__request-example {
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--bg-panel-solid) 96%, transparent);
-  overflow: hidden;
+.docs-view__detail-table summary,
+.docs-view__errors summary {
+  cursor: pointer;
 }
 
-.docs-view__request-example > span {
-  display: block;
+.docs-view__errors[open] > summary {
+  margin-bottom: 10px;
+}
+
+.docs-view__table-wrap:has(.docs-view__detail-table) + .docs-view__response-output {
+  margin-top: 10px;
+}
+
+@media (max-width: 600px) {
+  .docs-view__detail-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .docs-view__detail-table tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--border-light);
+  }
+
+  .docs-view__detail-table tbody tr > th,
+  .docs-view__detail-table tbody tr > td {
+    min-width: 0;
+    padding: 7px 10px;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .docs-view__detail-table tbody tr > :last-child {
+    flex-basis: 100%;
+    padding-top: 0;
+  }
+}
+
+.docs-view__scenario {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   padding: 12px 14px;
   border-bottom: 1px solid var(--border-light);
-  color: var(--text-muted);
   font-size: 13px;
-  font-weight: 700;
+}
+
+.docs-view__scenario select {
+  max-width: 100%;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel-solid);
+  color: var(--text-main);
+  font: inherit;
 }
 
 .docs-view__code-tabs {
@@ -687,18 +734,6 @@
   background: var(--bg-panel-solid);
   color: var(--text-main);
   box-shadow: var(--shadow-sm);
-}
-
-.docs-view__code-panels {
-  display: block;
-}
-
-.docs-view__code-panel {
-  display: none;
-}
-
-.docs-view__code-panel.is-active {
-  display: block;
 }
 
 .docs-view__code-wrap {

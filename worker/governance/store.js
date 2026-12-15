@@ -375,6 +375,4 @@ export async function updateCleanupRuleRunStatus(env, id, payload = {}) {
       id
     )
   )
-
-  return selectCleanupRuleById(env, id)
 }

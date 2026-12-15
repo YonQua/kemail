@@ -17,8 +17,10 @@ export interface OpenApiEndpointItem {
 export interface ParsedEndpointDetails {
   reqProps: Array<{ name: string; schema: OpenApiSchema }>
   reqRequired: Set<string>
-  reqExample: unknown
-  resExampleJson: string | null
+  reqExamples: Array<{ key: string; label: string; value: unknown }>
+  responseFields: Array<{ name: string; schema: OpenApiSchema }>
+  successStatus?: string
+  resExamples: ReturnType<typeof readMediaExamples>
 }
 
 export function extractEndpoints(spec: OpenApiDoc | null): OpenApiEndpointItem[] {
@@ -49,20 +51,25 @@ export function resolveSchema(
   return schema
 }
 
-export function extractMediaExample(media: OpenApiMediaType | undefined): unknown {
-  if (!media) return undefined
-  if (media.example !== undefined) return media.example
-  if (media.examples) {
-    const first = Object.values(media.examples).find((item) => item?.value !== undefined)
-    if (first) return first.value
+function readMediaExamples(media: OpenApiMediaType | undefined) {
+  const examples = Object.entries(media?.examples || {})
+    .filter(([, example]) => example?.value !== undefined)
+    .map(([key, example]) => ({ key, label: example.summary || key, value: example.value }))
+  if (media?.example !== undefined) {
+    examples.unshift({ key: '', label: '推荐示例', value: media.example })
   }
-  return undefined
+  return examples
 }
 
 export function formatSchemaType(schema: OpenApiSchema): string {
-  if (Array.isArray(schema.type)) return schema.type.join(' | ')
+  if (schema.oneOf?.length) return schema.oneOf.map(formatSchemaType).join(' | ')
+  if (schema.$ref) return schema.$ref.split('/').at(-1) || 'any'
+  if (schema.const !== undefined) return JSON.stringify(schema.const)
   if (schema.enum?.length) return schema.enum.map((v) => JSON.stringify(v)).join(' | ')
-  return schema.type || 'any'
+  const types = Array.isArray(schema.type) ? schema.type : [schema.type || 'any']
+  return types.map((type) => type === 'array' && schema.items?.type
+    ? `${formatSchemaType(schema.items)}[]`
+    : type).join(' | ')
 }
 
 export function parseEndpointDetails(
@@ -78,11 +85,22 @@ export function parseEndpointDetails(
       }))
     : []
   const reqRequired = new Set(reqSchema?.required || [])
-  const reqExample = extractMediaExample(reqMedia)
-  const okResponse = op.responses?.['200'] || op.responses?.['201']
-  const resExample = extractMediaExample(okResponse?.content?.['application/json'])
-  const resExampleJson = resExample !== undefined ? JSON.stringify(resExample, null, 2) : null
-  return { reqProps, reqRequired, reqExample, resExampleJson }
+  const reqExamples = readMediaExamples(reqMedia)
+  const successStatus = Object.keys(op.responses || {}).find((code) => /^2\d\d$/.test(code))
+  const okResponse = successStatus ? op.responses?.[successStatus] : undefined
+  const responseSchema = resolveSchema(okResponse?.content?.['application/json']?.schema, spec)
+  const responseFields = Object.entries(responseSchema?.properties || {}).flatMap(([name, field]) => {
+    const schema = resolveSchema(field, spec) || field
+    if (schema.properties && Object.keys(schema.properties).length) {
+      return Object.entries(schema.properties).map(([key, child]) => ({
+        name: `${name}.${key}`,
+        schema: resolveSchema(child, spec) || child,
+      }))
+    }
+    return [{ name, schema }]
+  })
+  const resExamples = readMediaExamples(okResponse?.content?.['application/json'])
+  return { reqProps, reqRequired, reqExamples, responseFields, successStatus, resExamples }
 }
 
 export function buildCurlCommand(
@@ -94,7 +112,7 @@ export function buildCurlCommand(
   const lines = [`curl -X ${method} "${url}"`, '  -H "Authorization: Bearer ${KEMAIL_API_KEY}"']
   if (method === 'POST' || method === 'PUT') {
     const bodyStr = requestExample !== undefined ? JSON.stringify(requestExample) : '{}'
-    lines.push('  -H "Content-Type: application/json"', `  -d '${bodyStr}'`)
+    lines.push('  -H "Content-Type: application/json"', `  -d '${bodyStr.replaceAll("'", `'"'"'`)}'`)
   }
   return lines.join(' \\\n')
 }

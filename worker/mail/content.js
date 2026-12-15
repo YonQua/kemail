@@ -13,23 +13,12 @@ function extractCodes(subject, textBody) {
   return Array.from(new Set(content.match(CODE_PATTERN) || []))
 }
 
-function buildArtifacts({ subject = '', textBody = '' } = {}) {
-  return {
-    codes: extractCodes(subject, textBody),
-    links: [],
-  }
-}
-
 export async function normalizeIncomingEmail(rawSource, fallbackSender, fallbackSubject) {
   const parsed = await parseEmail(rawSource, fallbackSender, fallbackSubject)
   const textBody = compactDisplayText(parsed.bodyText || '')
   const htmlBody = normalizeText(parsed.bodyHtml || '')
   const headers = Array.isArray(parsed.headers) ? parsed.headers : []
   const attachments = Array.isArray(parsed.attachments) ? parsed.attachments : []
-  const artifacts = buildArtifacts({
-    subject: parsed.subject,
-    textBody,
-  })
 
   return {
     sender: normalizeText(parsed.sender) || fallbackSender || 'Unknown',
@@ -40,7 +29,7 @@ export async function normalizeIncomingEmail(rawSource, fallbackSender, fallback
     raw_source: rawSource,
     headers_json: JSON.stringify(headers),
     attachments_json: JSON.stringify(attachments),
-    artifacts_json: JSON.stringify(artifacts),
+    artifacts_json: JSON.stringify({ codes: extractCodes(parsed.subject, textBody) }),
     source_available: 1,
     source_truncated: 0,
     parse_status: 'parsed',
@@ -69,7 +58,7 @@ export function buildStoredMessageForPartialParse({
     raw_source: sourceAvailable ? rawSource : '',
     headers_json: '[]',
     attachments_json: '[]',
-    artifacts_json: '{"codes":[],"links":[]}',
+    artifacts_json: '{"codes":[]}',
     source_available: sourceAvailable ? 1 : 0,
     source_truncated: sourceTruncated ? 1 : 0,
     parse_status: parseStatus,

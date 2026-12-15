@@ -3,7 +3,6 @@ import { recordMailDeleted } from '../analysis/service.js'
 import { messageContains } from '../messages/query.js'
 import { MESSAGE_TABLE, deleteMessagesBefore, deleteMessagesByIds } from '../messages/store.js'
 import {
-  GovernanceTablesMissingError,
   hasCleanupRuleMatcher,
   listCleanupRules,
   normalizeCleanupRuleInput,
@@ -14,6 +13,8 @@ import {
   updateGovernanceRulesStatus,
   updateGovernanceScheduledStatus,
 } from './store.js'
+
+import { logError } from '../shared/logging.js'
 
 function normalizeBatchSize(value) {
   const parsed = parseInt(String(value ?? ''), 10)
@@ -204,6 +205,10 @@ export async function executeCleanupRules(env, options = {}) {
     ? [selectedRule]
     : (await listCleanupRules(env)).filter((rule) => (onlyEnabled ? rule.enabled : true))
 
+  return executeRuleList(env, rules, { triggeredAt, batchSize })
+}
+
+async function executeRuleList(env, rules, { triggeredAt, batchSize }) {
   const results = []
   const errors = []
   let deletedCount = 0
@@ -262,30 +267,14 @@ export async function executeCleanupRules(env, options = {}) {
 export async function executeScheduledGovernance(env, options = {}) {
   const triggeredAt = options?.triggeredAt || new Date().toISOString()
 
+  const settings = await readGovernanceSettings(env)
   try {
-    const settings = await readGovernanceSettings(env)
-    const retention = await executeRetentionCleanup(env, {
-      settings,
+    const enabledRules = (await listCleanupRules(env)).filter((rule) => rule.enabled)
+    const retention = await executeRetentionCleanup(env, { settings, triggeredAt })
+    const rules = await executeRuleList(env, enabledRules, {
       triggeredAt,
+      batchSize: DEFAULT_CLEANUP_RULE_DELETE_BATCH_SIZE,
     })
-    let rules
-    try {
-      rules = await executeCleanupRules(env, {
-        triggeredAt,
-        onlyEnabled: true,
-      })
-    } catch (error) {
-      if (!(error instanceof GovernanceTablesMissingError)) {
-        throw error
-      }
-      rules = {
-        triggered_at: triggeredAt,
-        rule_count: 0,
-        deleted_count: 0,
-        errors: [],
-        results: [],
-      }
-    }
 
     await updateGovernanceScheduledStatus(env, {
       scheduled_last_run_at: triggeredAt,
@@ -304,7 +293,7 @@ export async function executeScheduledGovernance(env, options = {}) {
       scheduled_last_run_at: triggeredAt,
       scheduled_last_error: message,
       updated_at: triggeredAt,
-    })
+    }).catch((statusError) => logError('Failed to record scheduled governance error', statusError))
     throw error
   }
 }

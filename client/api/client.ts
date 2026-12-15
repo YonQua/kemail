@@ -24,14 +24,6 @@ export function isCredentialRejectedError(error: unknown): boolean {
   return false
 }
 
-export function clearLegacyAuthToken(): void {
-  try {
-    window.localStorage.removeItem('kemail.console.auth.persistent')
-  } catch {
-    // Local storage may be blocked independently of session storage.
-  }
-}
-
 export function readStoredAuthToken(): string {
   try {
     const raw = window.sessionStorage.getItem(AUTH_SESSION_KEY)

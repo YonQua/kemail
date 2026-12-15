@@ -11,7 +11,11 @@ import {
 } from './store.js'
 
 const MAX_BATCH_DOMAIN_ZONE_IDS = 200
-const MAILBOX_LOCAL_PART_PATTERN = /^[A-Za-z0-9_+\-]+(?:\.[A-Za-z0-9_+\-]+)*$/
+const MAILBOX_ALPHABETS = {
+  hex: '0123456789abcdef',
+  digit: '0123456789',
+  lower: 'abcdefghijklmnopqrstuvwxyz',
+}
 
 export class DomainServiceError extends Error {
   constructor(message, status = 400) {
@@ -35,10 +39,59 @@ function randomIndex(maxExclusive) {
 function generateLocalPart() {
   const bytes = new Uint8Array(5)
   crypto.getRandomValues(bytes)
-  const suffix = Array.from(bytes)
+  return Array.from(bytes)
     .map((item) => item.toString(16).padStart(2, '0'))
     .join('')
-  return `oc${suffix}`
+}
+
+function parseMailboxPattern(pattern) {
+  const invalid = () => new DomainServiceError('Invalid pattern', 400)
+  if (typeof pattern !== 'string' || pattern.length === 0 || pattern.length > 576) {
+    throw invalid()
+  }
+
+  const token = /[a-z0-9_-]+|\{(hex|digit|lower):([1-9][0-9]?)\}/y
+  const parts = []
+  let length = 0
+  let possibilities = 1n
+  while (token.lastIndex < pattern.length) {
+    const match = token.exec(pattern)
+    if (!match) throw invalid()
+    const [, kind, count] = match
+    if (!kind) {
+      length += match[0].length
+      parts.push(match[0])
+    } else {
+      const size = Number(count)
+      const alphabet = MAILBOX_ALPHABETS[kind]
+      length += size
+      parts.push({ size, alphabet })
+      possibilities *= BigInt(alphabet.length) ** BigInt(size)
+    }
+    if (length > 64) throw invalid()
+  }
+  if (possibilities < (1n << 40n)) throw invalid()
+  return parts
+}
+
+function expandMailboxPattern(parts) {
+  const bytes = new Uint8Array(64)
+  let offset = bytes.length
+  return parts.map((part) => {
+    if (typeof part === 'string') return part
+    const { alphabet, size } = part
+    const cutoff = 256 - (256 % alphabet.length)
+    let value = ''
+    while (value.length < size) {
+      if (offset === bytes.length) {
+        crypto.getRandomValues(bytes)
+        offset = 0
+      }
+      const byte = bytes[offset++]
+      if (byte < cutoff) value += alphabet[byte % alphabet.length]
+    }
+    return value
+  }).join('')
 }
 
 function normalizeZoneIdList(value) {
@@ -122,41 +175,43 @@ export async function batchUpdateDomainPolicy(env, payload, now = new Date()) {
   }
 }
 
-export async function issueMailbox(env, options, now = new Date()) {
-  const localPart = normalizeText(options.local_part)
-  if (
-    Object.hasOwn(options, 'local_part') &&
-    (localPart.length > 64 || !MAILBOX_LOCAL_PART_PATTERN.test(localPart))
-  ) {
-    throw new DomainServiceError('Invalid local_part', 400)
-  }
+function parseRequestedDomains(options) {
+  if (!Object.hasOwn(options, 'domain')) return null
 
-  const requestedDomain = normalizeText(options.domain).toLowerCase()
-  if (
-    Object.hasOwn(options, 'domain') &&
-    (!requestedDomain || /[@\s]/.test(requestedDomain))
-  ) {
+  const values = Array.isArray(options.domain) ? options.domain : [options.domain]
+  const domains = values.map((value) => normalizeText(value).toLowerCase())
+  if (!domains.length || domains.some((domain) => !domain || /[@\s]/.test(domain))) {
     throw new DomainServiceError('Invalid domain', 400)
   }
+  return new Set(domains)
+}
 
-  const domains = await listIssuableDomains(env)
-  if (domains.length === 0) {
+function selectEligibleDomains(domains, requested) {
+  if (!domains.length) {
     throw new DomainServiceError('No issuable domains configured', 409)
   }
+  if (!requested) return domains
 
-  const domain = requestedDomain
-    ? domains.find((candidate) => candidate.toLowerCase() === requestedDomain)
-    : domains[randomIndex(domains.length)]
-  if (!domain) {
+  const matches = new Map()
+  for (const domain of domains) {
+    const key = domain.toLowerCase()
+    if (requested.has(key) && !matches.has(key)) matches.set(key, domain)
+  }
+  if (matches.size !== requested.size) {
     throw new DomainServiceError('Domain is not issuable', 409)
   }
+  return [...matches.values()]
+}
 
-  const issuedLocalPart = localPart ? localPart.toLowerCase() : generateLocalPart()
-
-  return {
-    address: `${issuedLocalPart}@${domain}`,
-    domain,
-    local_part: issuedLocalPart,
-    issued_at: now.toISOString(),
+export async function issueMailbox(env, options) {
+  if (Object.keys(options).some((key) => key !== 'domain' && key !== 'pattern')) {
+    throw new DomainServiceError('Invalid request fields: use domain or pattern', 400)
   }
+
+  const requested = parseRequestedDomains(options)
+  const pattern = Object.hasOwn(options, 'pattern') ? parseMailboxPattern(options.pattern) : null
+  const eligible = selectEligibleDomains(await listIssuableDomains(env), requested)
+  const domain = eligible[randomIndex(eligible.length)]
+  const localPart = pattern ? expandMailboxPattern(pattern) : generateLocalPart()
+  return { address: `${localPart}@${domain}` }
 }

@@ -44,9 +44,6 @@ export function QuickIssueCard({
         <div className="domains-generated-box">
           <div className="domains-generated-info">
             <span className="mono domains-generated-addr">{generated.address}</span>
-            <span className="domains-generated-meta">
-              所属域名：<span className="mono">{generated.domain}</span>
-            </span>
           </div>
           <div className="domains-generated-actions">
             <CopyButton

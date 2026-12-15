@@ -3,6 +3,8 @@ import type { AnalysisSummary, SenderBucket, TrendPoint } from './types'
 
 export interface OpenApiSchema {
   $ref?: string
+  const?: unknown
+  oneOf?: OpenApiSchema[]
   type?: string | string[]
   description?: string
   enum?: unknown[]
@@ -28,13 +30,14 @@ export interface OpenApiOperation {
     description?: string
     content?: Record<string, OpenApiMediaType>
   }
-  responses?: Record<
-    string,
-    {
-      description?: string
-      content?: Record<string, OpenApiMediaType>
-    }
-  >
+  responses?: Record<string, OpenApiResponse>
+}
+
+export interface OpenApiResponse {
+  $ref?: string
+  description?: string
+  'x-docs-action'?: string
+  content?: Record<string, OpenApiMediaType>
 }
 
 export interface OpenApiDoc {
@@ -42,6 +45,7 @@ export interface OpenApiDoc {
   paths?: Record<string, Record<string, OpenApiOperation>>
   components?: {
     schemas?: Record<string, OpenApiSchema>
+    responses?: Record<string, OpenApiResponse>
   }
 }
 

@@ -107,9 +107,6 @@ export interface ManagedDomain {
 
 export interface GeneratedMailbox {
   address: string
-  local_part: string
-  domain: string
-  issued_at: string
 }
 
 export interface GovernanceSettings {

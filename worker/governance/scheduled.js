@@ -1,21 +1,9 @@
-import { recordMailDeleted } from '../analysis/service.js'
 import { syncDomainPool } from '../domains/service.js'
-import {
-  AUTO_CLEAN_DAYS,
-  DAY_IN_MS,
-} from '../shared/constants.js'
 import { notifyInbox } from '../messages/inbox-push.js'
-import { deleteMessagesBefore } from '../messages/store.js'
 import { executeScheduledGovernance } from './executor.js'
 import { GovernanceTablesMissingError } from './store.js'
 import { logError } from '../shared/logging.js'
 import { normalizeText } from '../shared/text.js'
-
-async function runFallbackRetentionCleanup(env) {
-  const cutoffIso = new Date(Date.now() - AUTO_CLEAN_DAYS * DAY_IN_MS).toISOString()
-  const result = await deleteMessagesBefore(env, cutoffIso)
-  return Number(result.meta.changes || 0)
-}
 
 async function runScheduledDomainSync(env) {
   if (!normalizeText(env?.CLOUDFLARE_API_TOKEN)) return
@@ -46,19 +34,9 @@ export async function runScheduled(_event, env) {
     }
   } catch (err) {
     if (err instanceof GovernanceTablesMissingError) {
-      try {
-        totalDeleted = await runFallbackRetentionCleanup(env)
-        if (totalDeleted > 0) {
-          await recordMailDeleted(env, totalDeleted)
-          console.log(`[定时清理] 已删除 ${totalDeleted} 封超过 ${AUTO_CLEAN_DAYS} 天的旧邮件`)
-        }
-      } catch (fallbackError) {
-        logError('Scheduled fallback cleanup failed', fallbackError, {
-          autoCleanDays: AUTO_CLEAN_DAYS,
-        })
-      }
+      logError('Scheduled cleanup requires the D1 governance migration', err)
     } else {
-      logError('Scheduled cleanup failed', err, { autoCleanDays: AUTO_CLEAN_DAYS })
+      logError('Scheduled cleanup failed', err)
     }
   }
 

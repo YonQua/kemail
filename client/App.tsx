@@ -1,7 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Mail, RefreshCw } from 'lucide-react'
 import {
-  clearLegacyAuthToken,
   clearStoredAuthToken,
   isCredentialRejectedError,
   persistStoredAuthToken,
@@ -142,7 +141,6 @@ export function App() {
   )
 
   useEffect(() => {
-    clearLegacyAuthToken()
     const saved = readStoredAuthToken()
     if (saved) {
       void performLogin(saved, { restore: true })

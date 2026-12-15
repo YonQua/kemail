@@ -31,7 +31,7 @@ function createSqliteDb({ includeEmails = true, includeDomains = true, includeMe
         raw_source TEXT NOT NULL DEFAULT '',
         headers_json TEXT NOT NULL DEFAULT '[]',
         attachments_json TEXT NOT NULL DEFAULT '[]',
-        artifacts_json TEXT NOT NULL DEFAULT '{"codes":[],"links":[]}',
+        artifacts_json TEXT NOT NULL DEFAULT '{"codes":[]}',
         source_available INTEGER NOT NULL DEFAULT 1,
         source_truncated INTEGER NOT NULL DEFAULT 0,
         parse_status TEXT NOT NULL DEFAULT 'parsed',
@@ -161,7 +161,7 @@ function seedEmail(db, overrides = {}) {
     raw_source: 'From: noreply@service.test\r\nSubject: Your code is 482910\r\n\r\n482910',
     headers_json: '[]',
     attachments_json: '[]',
-    artifacts_json: JSON.stringify({ codes: ['482910'], links: [] }),
+    artifacts_json: JSON.stringify({ codes: ['482910'] }),
     source_available: 1,
     source_truncated: 0,
     parse_status: 'parsed',
@@ -295,28 +295,23 @@ test('POST /api/mailboxes handles empty body, custom options, validation errors,
     assert.equal(randomRes.status, 200)
     const randomBody = await randomRes.json()
     assert.equal(randomBody.ok, true)
-    assert.match(randomBody.mailbox.local_part, /^oc[0-9a-f]{10}$/)
-    assert.ok(['alpha.test', 'zeta.test'].includes(randomBody.mailbox.domain))
+    assert.match(randomBody.mailbox.address, /^[0-9a-f]{10}@(alpha|zeta)\.test$/)
 
-    // Custom local_part + domain with whitespace and mixed case
+    // Custom domain with whitespace and mixed case
     const customRes = await handleFetch(makeRequest('/api/mailboxes', {
       method: 'POST',
       token: KEYS.consume,
-      body: JSON.stringify({ local_part: '  Build-42.Ok+1  ', domain: '  ALPHA.TEST  ' }),
+      body: JSON.stringify({ domain: '  ALPHA.TEST  ' }),
     }), env)
     assert.equal(customRes.status, 200)
     const customBody = await customRes.json()
-    assert.equal(customBody.mailbox.address, 'build-42.ok+1@alpha.test')
+    assert.match(customBody.mailbox.address, /^[0-9a-f]{10}@alpha\.test$/)
 
     // Validation errors
     const badCases = [
       ['   ', 'Invalid request body'],
       ['[]', 'Invalid request body'],
-      [JSON.stringify({ local_part: 'a'.repeat(65) }), 'Invalid local_part'],
-      [JSON.stringify({ local_part: 'a..b' }), 'Invalid local_part'],
-      [JSON.stringify({ local_part: null }), 'Invalid local_part'],
       [JSON.stringify({ domain: 'a@alpha.test' }), 'Invalid domain'],
-      [JSON.stringify({ local_part: null, domain: 'bad domain' }), 'Invalid local_part'],
     ]
     for (const [body, expectedError] of badCases) {
       const res = await handleFetch(makeRequest('/api/mailboxes', { method: 'POST', token: KEYS.read, body }), env)

@@ -1,4 +1,4 @@
-import { Fragment, memo, useMemo } from 'react'
+import { Fragment, memo, useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import type { OpenApiDoc, OpenApiOperation } from '../../api/analysis'
 import { CopyButton } from '../../components/ui'
@@ -43,12 +43,17 @@ export const EndpointCard = memo(function EndpointCard({
   onToggle,
   onNotify,
 }: EndpointCardProps) {
+  const errors = Object.entries(op.responses || {}).filter(([code]) => !/^2\d\d$/.test(code))
+  const responsePrefix = '#/components/responses/'
   const parsed = useMemo(() => parseEndpointDetails(op, spec), [op, spec])
 
-  const curl = useMemo(
-    () => (isOpen ? buildCurlCommand(method, path, parsed.reqExample) : ''),
-    [isOpen, method, parsed.reqExample, path]
-  )
+  const [exampleIndex, setExampleIndex] = useState(0)
+  const selectedIndex = exampleIndex < parsed.reqExamples.length ? exampleIndex : 0
+  const curl = isOpen ? buildCurlCommand(method, path, parsed.reqExamples[selectedIndex]?.value) : ''
+
+  const responseExample = parsed.resExamples.find(({ key }) => key === parsed.reqExamples[selectedIndex]?.key)
+    ?? parsed.resExamples[0]
+  const responseJson = responseExample ? JSON.stringify(responseExample.value, null, 2) : null
 
   return (
     <div className="endpoint-card">
@@ -80,43 +85,41 @@ export const EndpointCard = memo(function EndpointCard({
 
           {parsed.reqProps.length > 0 && (
             <div className="endpoint-section">
-              <div className="endpoint-section-title">请求参数（JSON Body）</div>
-              <div className="docs-params-list">
-                {parsed.reqProps.map(({ name, schema }) => (
-                  <div key={name} className="docs-param-item">
-                    <div className="docs-param-head">
-                      <code className="inline-code">{name}</code>
-                      <span className="mono docs-param-type">{formatSchemaType(schema)}</span>
-                      {parsed.reqRequired.has(name) && (
-                        <span className="chip chip-warning">必填</span>
-                      )}
-                    </div>
-                    {schema.description && (
-                      <div className="docs-param-desc">
-                        {renderInlineCode(schema.description)}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {op.responses && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {Object.entries(op.responses).map(([code, res]) => (
-                <span key={code} className="chip chip-neutral">
-                  <strong className="mono">{code}</strong>
-                  <span>{res.description || ''}</span>
-                </span>
-              ))}
+              <div className="endpoint-section-title">请求体（{op.requestBody?.required ? '必填' : '可选'}）</div>
+              <div className="docs-table-wrap"><table className="docs-detail-table">
+                <thead><tr><th>参数</th><th>类型</th><th>是否必填</th><th>说明</th></tr></thead>
+                <tbody>{parsed.reqProps.map(({ name, schema }) => {
+                  const [summary, ...details] = (schema.description || '').split('\n\n')
+                  return (
+                  <tr key={name}>
+                    <th scope="row"><code className="inline-code">{name}</code></th>
+                    <td className="mono">{formatSchemaType(schema)}</td>
+                    <td>{parsed.reqRequired.has(name) ? '必填' : '可选'}</td>
+                    <td>{renderInlineCode(summary)}
+                      {details.length > 0 && <details><summary>格式规则</summary>{renderInlineCode(details.join('\n\n'))}</details>}
+                    </td>
+                  </tr>
+                  )
+                })}</tbody>
+              </table></div>
             </div>
           )}
 
           <div className="code-card">
             <div className="code-card-head">
               <span className="mono">cURL 示例</span>
+            {parsed.reqExamples.length > 1 && (
+              <label className="docs-example-picker">
+                <span>请求场景</span>
+                <select className="select" value={selectedIndex} onChange={(event) => setExampleIndex(event.target.selectedIndex)}>
+                  {parsed.reqExamples.map(({ key, label }, index) => (
+                    <option key={key} value={index}>{label}</option>
+                  ))}
+                </select>
+              </label>
+            )}
               <CopyButton
+                key={parsed.reqExamples[selectedIndex]?.key}
                 value={curl}
                 label="复制"
                 copiedLabel="已复制"
@@ -128,12 +131,27 @@ export const EndpointCard = memo(function EndpointCard({
             <pre className="code-block">{curl}</pre>
           </div>
 
-          {parsed.resExampleJson !== null && (
+          {parsed.successStatus && <div className="endpoint-section">
+            <div className="endpoint-section-title">响应 · {parsed.successStatus}</div>
+            {parsed.responseFields.length > 0 && <div className="docs-table-wrap"><table className="docs-detail-table">
+              <thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead>
+              <tbody>{parsed.responseFields.map(({ name, schema }) => (
+                <tr key={name}>
+                  <th scope="row"><code className="inline-code">{name}</code></th>
+                  <td className="mono">{formatSchemaType(schema)}</td>
+                  <td>{renderInlineCode(schema.description || '')}</td>
+                </tr>
+              ))}</tbody>
+            </table></div>}
+          </div>}
+
+          {responseJson !== null && (
             <div className="code-card">
               <div className="code-card-head">
                 <span className="mono">成功响应示例（JSON）</span>
                 <CopyButton
-                  value={parsed.resExampleJson}
+                  key={responseExample?.key}
+                  value={responseJson}
                   label="复制"
                   copiedLabel="已复制"
                   size="sm"
@@ -141,9 +159,28 @@ export const EndpointCard = memo(function EndpointCard({
                   onError={() => onNotify('复制失败', 'error')}
                 />
               </div>
-              <pre className="code-block">{parsed.resExampleJson}</pre>
+              <pre className="code-block">{responseJson}</pre>
             </div>
           )}
+          {errors.length > 0 && <details className="docs-error-details">
+            <summary>错误响应（{errors.length}）</summary>
+            <div className="docs-table-wrap"><table className="docs-detail-table">
+              <thead><tr><th>状态码</th><th>发生条件</th><th>处理方式</th></tr></thead>
+              <tbody>{errors.map(([code, entry]) => {
+                const response = entry.$ref?.startsWith(responsePrefix)
+                  ? spec?.components?.responses?.[entry.$ref.slice(responsePrefix.length)] || entry
+                  : entry
+                return (
+                <tr key={code}>
+                  <th scope="row" className="mono">{code}</th>
+                  <td>{renderInlineCode(response.description || '')}</td>
+                  <td>{renderInlineCode(response['x-docs-action'] || '查看响应中的错误信息。')}</td>
+                </tr>
+                )
+              })}</tbody>
+            </table></div>
+          </details>}
+
         </div>
       )}
     </div>

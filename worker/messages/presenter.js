@@ -11,10 +11,9 @@ function parseStoredJson(value, fallback) {
 }
 
 function normalizeStoredArtifacts(value) {
-  const parsed = parseStoredJson(value, { codes: [], links: [] })
+  const parsed = parseStoredJson(value, { codes: [] })
   return {
     codes: Array.isArray(parsed?.codes) ? parsed.codes.filter((item) => typeof item === 'string') : [],
-    links: Array.isArray(parsed?.links) ? parsed.links : [],
   }
 }
 

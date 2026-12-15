@@ -63,7 +63,7 @@ CREATE TABLE emails (
   raw_source TEXT NOT NULL DEFAULT '',
   headers_json TEXT NOT NULL DEFAULT '[]',
   attachments_json TEXT NOT NULL DEFAULT '[]',
-  artifacts_json TEXT NOT NULL DEFAULT '{"codes":[],"links":[]}',
+  artifacts_json TEXT NOT NULL DEFAULT '{"codes":[]}',
   source_available INTEGER NOT NULL DEFAULT 0,
   source_truncated INTEGER NOT NULL DEFAULT 0,
   parse_status TEXT NOT NULL DEFAULT 'parsed',
@@ -213,21 +213,31 @@ npm run deploy
 | 步骤 | 接口 | 说明 |
 | --- | --- | --- |
 | 查询可用域名（可选） | `GET /api/domains` | 无可用域名时返回空数组 |
-| 生成地址 | `POST /api/mailboxes` | 请求体留空时随机生成，也可用 JSON 指定 `local_part` 或 `domain` |
+| 生成地址 | `POST /api/mailboxes` | 每次返回一个地址，可指定一个或多个候选域名 |
 | 读取邮件 | `POST /api/messages/next` | 默认只查未读邮件，未匹配时返回 `message: null` |
 
-生成地址不会预留邮箱。自选地址可能重复，也可能匹配已有邮件。
-
-例如，向 `POST /api/mailboxes` 提交以下 JSON，将域名换成已启用的收件域名。
+生成地址不会预留邮箱。请求体可留空或传 `{}`，此时从整个可发放域名池随机选一个域名。也可以用 `domain` 指定单个域名或非空候选数组。任一候选不可发放时返回 `409`。
 
 ```json
-{ "domain": "example.com", "local_part": "demo" }
+{ "domain": ["example.com", "example.net"] }
 ```
+
+将示例域名换成 `GET /api/domains` 返回的域名。接口默认随机生成 10 位小写十六进制前缀，完整地址在 `mailbox.address` 中返回。
+
+可选的 `pattern` 控制 `@` 左侧的格式。它可以和 `domain` 一起传，也可以单独传。
+
+```json
+{ "domain": ["example.com", "example.net"], "pattern": "ci-{hex:10}-{digit:3}" }
+```
+
+可能生成 `ci-a1b2c3d4e5-037@example.net`。固定片段可使用小写字母、数字、下划线和连字符。随机段支持 `{hex:n}`（小写十六进制）、`{digit:n}`（数字）和 `{lower:n}`（小写字母），其中 `n` 为 1–64 的整数，不带前导零。展开后最多 64 个字符，随机空间至少为 2⁴⁰。比如 `{digit:13}` 可用，`{digit:12}` 会返回 `400 Invalid pattern`。
+
+取信时直接使用 `mailbox.address`。遇到 `429` 时，按 `Retry-After` 的秒数等待后再试。
 
 收到测试邮件后，向 `POST /api/messages/next` 提交以下 JSON。`effect` 为 `none` 时保留邮件及其已读状态。
 
 ```json
-{ "address": "demo@example.com", "effect": "none" }
+{ "address": "a1b2c3d4e5@example.com", "effect": "none" }
 ```
 
 要同时查询已读邮件，设置 `unread_only: false`。使用 `mark_read` 或 `delete` 需要消费或管理员密钥。只有管理员可以通过 `include_source: true` 请求原始 MIME。
@@ -244,7 +254,7 @@ npm run deploy
 | `original_recipient` / `original_sender` | 精确匹配邮件头中的原始收发件地址 |
 | `sender_contains` | 在记录的发件人字段中查找指定文本 |
 
-返回的 `message` 包含摘要 `preview`、正文 `content.text` 和 `content.html`、原文 `content.source`，以及提取出的 `artifacts.codes` 和 `artifacts.links`。原文受权限和大小限制。
+返回的 `message` 包含摘要 `preview`、正文 `content.text` 和 `content.html`、原文 `content.source`，以及提取出的 `artifacts.codes`。原文受权限和大小限制。
 
 </details>
 
@@ -297,8 +307,8 @@ npm run deploy
 
 - 仅当 `mail_daily_metrics` 缺少 `deleted_total` 时，执行 `ALTER TABLE mail_daily_metrics ADD COLUMN deleted_total INTEGER NOT NULL DEFAULT 0;`。缺少索引或治理表时，按下方说明补齐。
 - 首次启用**实时推送**时，将模板中的 `INBOX_PUSH` 绑定和 `inbox-push-v1` 迁移追加到现有配置，保留历史迁移及三个管理入口的 `run_worker_first` 设置。推送本身无需修改邮件表。
-- 旧脚本若使用 READ 标记已读或删除邮件，改用 CONSUME。后台写操作和原始 MIME 使用 ADMIN。新版管理台会尝试清除旧版长期保存的密钥，必要时请重新登录。
-- 管理端脚本使用 `/api/admin/messages` 及其子路由替代旧的 `/api/latest`、`/api/emails/{id}` 和 `/source`。列表支持 `to`、`from`、`q`、`unread`、`tag_id`、`recipient_domain`、`sort` 和 `cursor`，分页信息从 `page_info` 读取。
+- 定时邮件清理需要先初始化治理表。治理设置表或清理规则表缺失时，定时任务会记录迁移提示并跳过邮件清理。
+- 管理端脚本使用 `/api/admin/messages` 及其子路由。列表支持 `to`、`from`、`q`、`unread`、`tag_id`、`recipient_domain`、`sort` 和 `cursor`，分页信息从 `page_info` 读取。
 
 <details>
 <summary>展开补齐索引和治理表的 SQL（适用于已有 emails 表的实例）</summary>

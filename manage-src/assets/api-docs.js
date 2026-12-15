@@ -107,11 +107,6 @@
     return `${serverUrl}${resolvedPath}${query ? `?${query}` : ''}`
   }
 
-  function getRequestBodyExample(operation) {
-    const media = operation?.requestBody?.content?.['application/json']
-    return readMediaExample(media)
-  }
-
   function getSuccessResponse(operation) {
     const responseEntries = Object.entries(operation?.responses || {})
     return (
@@ -119,21 +114,6 @@
       responseEntries.find(([status]) => status === 'default') ||
       null
     )
-  }
-
-  function getSuccessResponseExample(operation) {
-    const success = getSuccessResponse(operation)
-    if (!success) return null
-    return readMediaExample(success[1]?.content?.['application/json'])
-  }
-
-  function getErrorResponses(operation) {
-    return Object.entries(operation?.responses || {})
-      .filter(([status]) => !/^2\d\d$/.test(status))
-      .map(([status, response]) => ({
-        status,
-        description: response?.description || '未说明',
-      }))
   }
 
   function toPythonLiteral(value, indent = 0) {
@@ -173,7 +153,7 @@
 
     if (requestBody != null) {
       lines.push('  -H "Content-Type: application/json"')
-      lines.push(`  -d '${prettyJson(requestBody)}'`)
+      lines.push(`  -d '${prettyJson(requestBody).replaceAll("'", `'"'"'`)}'`)
     }
 
     return lines.join(' \\\n')
@@ -276,122 +256,132 @@
 
   function renderCodeBlock(code, copyLabel = '复制') {
     return `<div class="docs-view__code-wrap">
-      <button type="button" class="docs-view__copy-btn" data-copy-text="${encodeURIComponent(code)}">${escapeHtml(copyLabel)}</button>
+      <button type="button" class="docs-view__copy-btn" data-copy-label="${escapeHtml(copyLabel)}">${escapeHtml(copyLabel)}</button>
       <pre class="docs-view__code-block"><code>${escapeHtml(code)}</code></pre>
     </div>`
   }
 
-  function renderRequestBody(operation) {
-    const requestBody = operation?.requestBody
-    if (!requestBody?.content?.['application/json']) return ''
+  function inlineCode(value) {
+    return escapeHtml(value).replace(/`([^`]+)`/g, '<code>$1</code>')
+  }
 
-    const media = requestBody.content['application/json']
-    const examples = readMediaExamples(media)
-    const description = requestBody.description || 'JSON 请求体'
+  function resolveSchema(schema, spec) {
+    const prefix = '#/components/schemas/'
+    return schema?.$ref?.startsWith(prefix)
+      ? spec.components?.schemas?.[schema.$ref.slice(prefix.length)] || schema
+      : schema || {}
+  }
+
+  function schemaType(schema) {
+    if (schema.oneOf?.length) return schema.oneOf.map(schemaType).join(' | ')
+    if (schema.$ref) return schema.$ref.split('/').at(-1) || 'any'
+    if (Object.hasOwn(schema, 'const')) return JSON.stringify(schema.const)
+    if (schema.enum?.length) return schema.enum.map((value) => JSON.stringify(value)).join(' | ')
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type || 'any']
+    return types.map((type) => type === 'array' && schema.items?.type
+      ? `${schemaType(schema.items)}[]`
+      : type).join(' | ')
+  }
+
+  function renderDetailTable(headings, rows) {
+    if (!rows.length) return ''
+    return `<div class="docs-view__table-wrap"><table class="docs-view__table docs-view__detail-table">
+      <thead><tr>${headings.map((heading) => `<th scope="col">${escapeHtml(heading)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(([name, ...cells]) => `<tr><th scope="row"><code>${escapeHtml(name)}</code></th>
+        ${cells.map((cell) => `<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table></div>`
+  }
+
+  function renderRequestBody(operation, spec) {
+    const requestBody = operation.requestBody
+    const media = requestBody?.content?.['application/json']
+    if (!media) return ''
+    const schema = resolveSchema(media.schema, spec)
+    const rows = Object.entries(schema.properties || {}).map(([name, property]) => {
+      const field = resolveSchema(property, spec)
+      const [summary, ...details] = (field.description || '').split('\n\n')
+      return [name, `<code>${escapeHtml(schemaType(field))}</code>`,
+        schema.required?.includes(name) ? '必填' : '可选',
+        inlineCode(summary) + (details.length ? `<details><summary>格式规则</summary>${inlineCode(details.join('\n\n'))}</details>` : '')]
+    })
 
     return `<section class="docs-view__block">
-      <h4>请求体</h4>
-      <p class="docs-view__callout">${escapeHtml(description)}${requestBody.required ? '（必填）' : '（可选）'}</p>
-      ${
-        examples.length === 0
-          ? ''
-          : `<div class="docs-view__request-examples">
-              ${examples
-                .map(
-                  (example) => `<div class="docs-view__request-example">
-                    <span>${escapeHtml(example.label)}</span>
-                    ${renderCodeBlock(prettyJson(example.value), '复制示例')}
-                  </div>`
-                )
-                .join('')}
-            </div>`
-      }
+      <h4>请求体（${requestBody.required ? '必填' : '可选'}）</h4>
+      ${requestBody.description ? `<p class="docs-view__callout">${inlineCode(requestBody.description)}</p>` : ''}
+      ${renderDetailTable(['参数', '类型', '是否必填', '说明'], rows)}
     </section>`
   }
 
-  let codeExampleCounter = 0
+  const exampleLanguages = [
+    { label: 'cURL', copyLabel: '复制 cURL', build: buildCurlExample },
+    { label: 'Python', copyLabel: '复制 Python', build: buildPythonExample },
+    { label: 'JavaScript', copyLabel: '复制 JS', build: buildJsExample },
+  ]
 
   function renderCodeExamples(serverUrl, pathKey, pathItem, operation) {
     const url = buildResolvedOperationUrl(serverUrl, pathKey, pathItem, operation)
-    const requestBody = getRequestBodyExample(operation)
-    const exampleId = `code-example-${++codeExampleCounter}`
-    const examples = [
-      {
-        key: 'curl',
-        label: 'cURL',
-        copyLabel: '复制 cURL',
-        code: buildCurlExample(operation.method, url, requestBody),
-      },
-      {
-        key: 'python',
-        label: 'Python',
-        copyLabel: '复制 Python',
-        code: buildPythonExample(operation.method, url, requestBody),
-      },
-      {
-        key: 'javascript',
-        label: 'JavaScript',
-        copyLabel: '复制 JS',
-        code: buildJsExample(operation.method, url, requestBody),
-      },
-    ]
+    const scenarios = readMediaExamples(operation.requestBody?.content?.['application/json'])
 
     return `<section class="docs-view__block">
       <h4>调用示例</h4>
-      <div class="docs-view__code-examples" data-code-example="${escapeHtml(exampleId)}">
-        <div class="docs-view__code-tabs" role="tablist" aria-label="调用示例语言">
-          ${examples
-            .map(
-              (item, index) => `<button
-                type="button"
-                class="docs-view__code-tab${index === 0 ? ' is-active' : ''}"
-                role="tab"
-                aria-selected="${index === 0 ? 'true' : 'false'}"
-                data-code-lang="${escapeHtml(item.key)}"
-              >${escapeHtml(item.label)}</button>`
-            )
-            .join('')}
+      <div class="docs-view__code-examples" data-path="${escapeHtml(pathKey)}"
+        data-method="${escapeHtml(operation.method)}" data-url="${escapeHtml(url)}">
+        ${scenarios.length > 1 ? `<label class="docs-view__scenario">
+          <span>请求场景</span>
+          <select>
+            ${scenarios.map(({ label }, index) =>
+              `<option value="${index}">${escapeHtml(label)}</option>`).join('')}
+          </select>
+        </label>` : ''}
+        <div class="docs-view__code-tabs" role="group" aria-label="调用示例语言">
+          ${exampleLanguages.map(({ label }, index) =>
+            `<button type="button" class="docs-view__code-tab${index === 0 ? ' is-active' : ''}"
+              aria-pressed="${index === 0}">${escapeHtml(label)}</button>`).join('')}
         </div>
-        <div class="docs-view__code-panels">
-          ${examples
-            .map(
-              (item, index) => `<div
-                class="docs-view__code-panel${index === 0 ? ' is-active' : ''}"
-                data-code-panel="${escapeHtml(item.key)}"
-                ${index === 0 ? '' : 'hidden'}
-              >${renderCodeBlock(item.code, item.copyLabel)}</div>`
-            )
-            .join('')}
+        <div class="docs-view__code-output">
+          ${renderCodeBlock(buildCurlExample(operation.method, url, scenarios[0]?.value), '复制 cURL')}
         </div>
       </div>
     </section>`
   }
 
-  function renderResponseExample(operation) {
-    const example = getSuccessResponseExample(operation)
-    if (example == null) return ''
+  function renderResponseExample(operation, spec) {
+    const success = getSuccessResponse(operation)
+    if (!success) return ''
+    const [status, response] = success
+    const media = response.content?.['application/json']
+    const example = readMediaExample(media)
+    const schema = resolveSchema(media?.schema, spec)
+    const fields = Object.entries(schema.properties || {}).flatMap(([name, property]) => {
+      const field = resolveSchema(property, spec)
+      const children = Object.entries(field.properties || {})
+      return children.length ? children.map(([key, child]) =>
+        [`${name}.${key}`, resolveSchema(child, spec)]) : [[name, field]]
+    })
+    const rows = fields.map(([name, field]) =>
+      [name, `<code>${escapeHtml(schemaType(field))}</code>`, inlineCode(field.description)])
 
     return `<section class="docs-view__block">
-      <h4>成功返回示例</h4>
-      ${renderCodeBlock(prettyJson(example), '复制返回')}
+      <h4>响应 · ${escapeHtml(status)}</h4>
+      ${renderDetailTable(['字段', '类型', '说明'], rows)}
+      ${example == null ? '' : `<div class="docs-view__response-output">${renderCodeBlock(prettyJson(example), '复制返回')}</div>`}
     </section>`
   }
 
-  function renderErrorResponses(operation) {
-    const errors = getErrorResponses(operation)
-    if (errors.length === 0) return ''
+  function renderErrorResponses(operation, spec) {
+    const errors = Object.entries(operation.responses || {}).filter(([status]) => !/^2\d\d$/.test(status) && status !== 'default')
+    if (!errors.length) return ''
 
-    return `<section class="docs-view__block">
-      <h4>常见错误</h4>
-      <div class="docs-view__response-list">
-        ${errors
-          .map(
-            (item) =>
-              `<div class="docs-view__response-item"><strong>${escapeHtml(item.status)}</strong><span>${escapeHtml(item.description)}</span></div>`
-          )
-          .join('')}
-      </div>
-    </section>`
+    return `<details class="docs-view__block docs-view__errors">
+      <summary>错误响应（${errors.length}）</summary>
+      ${renderDetailTable(['状态码', '发生条件', '处理方式'], errors.map(([status, entry]) => {
+        const prefix = '#/components/responses/'
+        const response = entry.$ref?.startsWith(prefix)
+          ? spec.components?.responses?.[entry.$ref.slice(prefix.length)] || entry
+          : entry
+        return [status, inlineCode(response.description), inlineCode(response['x-docs-action'] || '查看响应中的错误信息。')]
+      }))}
+    </details>`
   }
 
   function permissionLabel(operation) {
@@ -406,7 +396,7 @@
     return operation['x-scope'] === 'admin' ? '后台管理' : '对外集成'
   }
 
-  function renderOperationCard(serverUrl, pathKey, pathItem, method, operation) {
+  function renderOperationCard(serverUrl, pathKey, pathItem, method, operation, spec) {
     const parameters = getOperationParameters(pathItem, operation)
     const successResponse = getSuccessResponse(operation)
     const successStatus = successResponse ? successResponse[0] : '200'
@@ -435,10 +425,10 @@
       </div>
       ${renderParameterTable(parameters, 'path')}
       ${renderParameterTable(parameters, 'query')}
-      ${renderRequestBody(operation)}
+      ${renderRequestBody(operation, spec)}
       ${renderCodeExamples(serverUrl, pathKey, pathItem, operation)}
-      ${renderResponseExample(operation)}
-      ${renderErrorResponses(operation)}
+      ${renderResponseExample(operation, spec)}
+      ${renderErrorResponses(operation, spec)}
     </article>`
   }
 
@@ -593,7 +583,8 @@
               item.pathKey,
               item.pathItem,
               item.method,
-              item.operation
+              item.operation,
+              spec
             )
           )
           .join('')
@@ -713,46 +704,64 @@
 
   function bindCopyButtons(root) {
     root.querySelectorAll('.docs-view__copy-btn').forEach((button) => {
-      if (button.dataset.bound === '1') return
-      button.dataset.bound = '1'
+      const label = button.dataset.copyLabel
+      let timer
+      let attempt = 0
       button.addEventListener('click', async () => {
-        const encoded = button.getAttribute('data-copy-text') || ''
-        const text = decodeURIComponent(encoded)
-        const originalLabel = button.textContent || '复制'
+        const current = ++attempt
+        window.clearTimeout(timer)
+        const text = button.parentElement.querySelector('code').textContent
+        let feedback = '已复制'
         try {
           await navigator.clipboard.writeText(text)
-          button.textContent = '已复制'
         } catch (_) {
-          button.textContent = '复制失败'
+          feedback = '复制失败'
         }
-        window.setTimeout(() => {
-          button.textContent = originalLabel
-        }, 1500)
+        if (current !== attempt || !button.isConnected) return
+        button.textContent = feedback
+        timer = window.setTimeout(() => { button.textContent = label }, 1500)
       })
     })
   }
 
-  function bindCodeTabs(root) {
+  function bindCodeExamples(root, spec) {
     root.querySelectorAll('.docs-view__code-examples').forEach((group) => {
-      if (group.dataset.bound === '1') return
-      group.dataset.bound = '1'
-
+      const { path, method, url } = group.dataset
+      const operation = spec.paths[path][method.toLowerCase()]
+      const scenarios = readMediaExamples(operation.requestBody?.content?.['application/json'])
+      const scenario = group.querySelector('.docs-view__scenario select')
+      const responseOutput = group.closest('article').querySelector('.docs-view__response-output')
+      const success = getSuccessResponse(operation)
+      const responseExamples = readMediaExamples(success?.[1]?.content?.['application/json'])
+      const output = group.querySelector('.docs-view__code-output')
       const tabs = [...group.querySelectorAll('.docs-view__code-tab')]
-      const panels = [...group.querySelectorAll('.docs-view__code-panel')]
+      let language = 0
 
-      tabs.forEach((tab) => {
+      function update() {
+        const { build, copyLabel } = exampleLanguages[language]
+        const body = scenarios[scenario?.selectedIndex ?? 0]?.value
+        output.innerHTML = renderCodeBlock(build(method, url, body), copyLabel)
+        bindCopyButtons(output)
+      }
+
+      scenario?.addEventListener('change', () => {
+        update()
+        const key = scenarios[scenario.selectedIndex]?.key
+        const response = responseExamples.find((item) => item.key === key) || responseExamples[0]
+        if (responseOutput && response) {
+          responseOutput.innerHTML = renderCodeBlock(prettyJson(response.value), '复制返回')
+          bindCopyButtons(responseOutput)
+        }
+      })
+      tabs.forEach((tab, index) => {
         tab.addEventListener('click', () => {
-          const nextLang = tab.dataset.codeLang || ''
+          language = index
           tabs.forEach((item) => {
-            const isActive = item === tab
-            item.classList.toggle('is-active', isActive)
-            item.setAttribute('aria-selected', isActive ? 'true' : 'false')
+            const active = item === tab
+            item.classList.toggle('is-active', active)
+            item.setAttribute('aria-pressed', String(active))
           })
-          panels.forEach((panel) => {
-            const isActive = panel.dataset.codePanel === nextLang
-            panel.classList.toggle('is-active', isActive)
-            panel.hidden = !isActive
-          })
+          update()
         })
       })
     })
@@ -761,7 +770,7 @@
   function renderInto(root, spec, options = {}) {
     if (!root) return
     root.innerHTML = renderDocsView(spec, options)
-    bindCodeTabs(root)
+    bindCodeExamples(root, spec)
     bindCopyButtons(root)
   }
 

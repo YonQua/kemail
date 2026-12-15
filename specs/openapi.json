@@ -63,7 +63,7 @@
         "path": "/api/mailboxes",
         "kicker": "Step 1",
         "title": "发放一个完整邮箱地址",
-        "description": "直接发号可随机生成地址。需要自选地址时，先查 GET /api/domains，再提交域名或前缀。取信时原样传入返回的完整地址。"
+        "description": "直接发号可随机生成地址。需要指定候选域名时，先查 GET /api/domains，再提交候选域名。取信时原样传入返回的完整地址。"
       },
       {
         "method": "post",
@@ -75,6 +75,27 @@
     ]
   },
   "components": {
+    "responses": {
+      "TooManyRequests": {
+        "description": "请求过于频繁",
+        "x-docs-action": "按 `Retry-After` 指定的秒数等待后重试。",
+        "headers": {
+          "Retry-After": {
+            "description": "重试前等待的秒数",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      }
+    },
     "securitySchemes": {
       "BearerAuth": {
         "type": "http",
@@ -136,25 +157,6 @@
           "content_type",
           "content_id",
           "size"
-        ]
-      },
-      "ActionLink": {
-        "type": "object",
-        "properties": {
-          "label": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string",
-            "format": "uri"
-          },
-          "score": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "label",
-          "url"
         ]
       },
       "ManagedDomain": {
@@ -350,25 +352,11 @@
         "type": "object",
         "properties": {
           "address": {
-            "type": "string"
-          },
-          "local_part": {
-            "type": "string"
-          },
-          "domain": {
-            "type": "string"
-          },
-          "issued_at": {
             "type": "string",
-            "format": "date-time"
+            "description": "生成的完整邮箱地址。取信时将它原样传给 `POST /api/messages/next` 的 `address`。"
           }
         },
-        "required": [
-          "address",
-          "local_part",
-          "domain",
-          "issued_at"
-        ]
+        "required": ["address"]
       },
       "MessageSummary": {
         "type": "object",
@@ -460,18 +448,10 @@
             "items": {
               "type": "string"
             }
-          },
-          "links": {
-            "type": "array",
-            "description": "已退役字段，为保持响应结构兼容而保留，新入站邮件固定返回空数组 []。",
-            "items": {
-              "$ref": "#/components/schemas/ActionLink"
-            }
           }
         },
         "required": [
-          "codes",
-          "links"
+          "codes"
         ]
       },
       "MessageDetail": {
@@ -1659,6 +1639,7 @@
               }
             }
           },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
           "503": {
             "description": "域名池尚未初始化",
             "content": {
@@ -1679,7 +1660,7 @@
           "external-core"
         ],
         "summary": "发放一个完整邮箱地址",
-        "description": "从可发放域名池生成完整邮箱地址。可先查询 GET /api/domains，再指定域名或邮箱前缀。发号不保留地址，自选地址可能与已有地址重复。",
+        "description": "每次生成一个邮箱地址。可通过 `GET /api/domains` 查询可发放域名。生成的地址不会被预留。",
         "security": [
           {
             "BearerAuth": []
@@ -1711,11 +1692,14 @@
                     "value": {
                       "ok": true,
                       "mailbox": {
-                        "address": "oc1234567890@example.test",
-                        "local_part": "oc1234567890",
-                        "domain": "example.test",
-                        "issued_at": "2026-04-09T10:00:00.000Z"
+                        "address": "a1b2c3d4e5@example.test"
                       }
+                    }
+                  },
+                  "customPattern": {
+                    "value": {
+                      "ok": true,
+                      "mailbox": { "address": "ci-a1b2c3d4e5-037@other.test" }
                     }
                   }
                 }
@@ -1723,17 +1707,25 @@
             }
           },
           "400": {
-            "description": "JSON 请求体或字段无效",
+            "description": "请求体、域名或模板无效，或传入了未定义的字段。",
+            "x-docs-action": "根据 `error` 修正请求。请求体只接受 `domain` 和 `pattern`。",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "invalidPattern": {
+                    "summary": "随机模板无效",
+                    "value": { "ok": false, "error": "Invalid pattern" }
+                  }
                 }
               }
             }
           },
           "401": {
             "description": "未提供或提供了错误的 API Key",
+            "x-docs-action": "检查 `Authorization: Bearer <TOKEN>`。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1743,7 +1735,8 @@
             }
           },
           "409": {
-            "description": "没有可发放的域名，或指定域名当前不可发放",
+            "description": "没有可发放的域名，或指定的域名中有不可发放项",
+            "x-docs-action": "用 `GET /api/domains` 核对候选域名。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1752,8 +1745,10 @@
               }
             }
           },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
           "503": {
             "description": "域名池尚未初始化",
+            "x-docs-action": "联系服务管理员初始化域名池。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1765,19 +1760,24 @@
         },
         "requestBody": {
           "required": false,
-          "description": "两个字段都可省略，缺失部分由服务端随机生成。",
+          "description": "可留空或传 {}。省略 domain 时从整个可发放域名池随机选择。",
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
+                "additionalProperties": false,
                 "properties": {
-                  "local_part": {
-                    "type": "string",
-                    "description": "去除首尾空白后为 1–64 个 ASCII 字符。允许字母、数字、下划线、连字符和加号，点只能分隔非空段。返回时转为小写。"
-                  },
                   "domain": {
+                    "type": ["string", "array"],
+                    "minItems": 1,
+                    "items": { "type": "string" },
+                    "description": "省略时从全部可发放域名中随机选一个。支持单个域名或非空候选数组，候选去重后随机选一个。忽略首尾空白及大小写，候选必须可发放且不带 `@`。"
+                  },
+                  "pattern": {
                     "type": "string",
-                    "description": "不带 @ 的可发放域名。忽略首尾空白与字母大小写。"
+                    "minLength": 1,
+                    "maxLength": 576,
+                    "description": "省略时生成 10 位小写十六进制字符。模板示例 `ci-{hex:10}-{digit:3}`。\n\n固定字符可用 a–z、0–9、_ 和 -。支持 `{hex:n}`、`{digit:n}` 和 `{lower:n}`，n 为 1–64 的整数，不带前导零。展开最多 64 字符，随机空间至少为 2⁴⁰。"
                   }
                 }
               },
@@ -1786,11 +1786,19 @@
                   "summary": "随机发号",
                   "value": {}
                 },
-                "custom": {
-                  "summary": "自选域名和前缀",
+                "domainOnly": {
+                  "summary": "指定域名，随机生成前缀",
+                  "value": { "domain": "example.test" }
+                },
+                "domainCandidates": {
+                  "summary": "从指定域名中随机选择一个",
+                  "value": { "domain": ["example.test", "other.test"] }
+                },
+                "customPattern": {
+                  "summary": "多域名和自定义随机模板",
                   "value": {
-                    "local_part": "build-42",
-                    "domain": "example.test"
+                    "domain": ["example.test", "other.test"],
+                    "pattern": "ci-{hex:10}-{digit:3}"
                   }
                 }
               }
@@ -1893,28 +1901,19 @@
                   }
                 ]
               },
-              "example": {
-                "address": "inbox@example.test",
-                "sender_contains": "forwarded-alias@example.test",
-                "effect": "delete",
-                "include_source": false
-              },
               "examples": {
-                "sender_only": {
-                  "summary": "只按转发 alias 消费",
-                  "value": {
-                    "sender_contains": "forwarded-alias@example.test",
-                    "effect": "delete",
-                    "include_source": false
-                  }
-                },
                 "address_only": {
-                  "summary": "旧版按收件人消费",
-                  "value": {
-                    "address": "inbox@example.test",
-                    "effect": "delete",
-                    "include_source": false
-                  }
+                  "summary": "按收件地址只读查询",
+                  "value": { "address": "inbox@example.test", "effect": "none" }
+                },
+                "sender_only": {
+                  "summary": "按转发 alias 只读查询",
+                  "value": { "sender_contains": "forwarded-alias@example.test", "effect": "none" }
+                },
+                "delete_after_read": {
+                  "summary": "取信并删除匹配邮件（消费或管理员密钥）",
+                  "description": "执行后会删除匹配的邮件。",
+                  "value": { "address": "inbox@example.test", "effect": "delete" }
                 },
                 "original_addresses": {
                   "summary": "按原始收发件人预览",
@@ -1949,6 +1948,7 @@
                       "const": true
                     },
                     "message": {
+                      "description": "没有匹配邮件时为 null。",
                       "oneOf": [
                         {
                           "$ref": "#/components/schemas/MessageDetail"
@@ -1970,7 +1970,7 @@
                       "ok": true,
                       "message": {
                         "id": 3696,
-                        "recipient": "oc1234567890@example.test",
+                        "recipient": "inbox@example.test",
                         "sender": "Qwen <qwenlm@service.qwenlm.ai>",
                         "subject": "qwen.ai active mail.",
                         "received_at": "2026-04-09T07:37:41.881Z",
@@ -1985,14 +1985,7 @@
                           "source": ""
                         },
                         "artifacts": {
-                          "codes": [],
-                          "links": [
-                            {
-                              "label": "Activate My Account",
-                              "url": "https://chat.qwen.ai/api/v1/auths/activate?...",
-                              "score": 28.3
-                            }
-                          ]
+                          "codes": []
                         },
                         "headers": [],
                         "attachments": []
@@ -2010,7 +2003,7 @@
             }
           },
           "400": {
-            "description": "请求体缺失 address 或字段不合法",
+            "description": "缺少筛选条件或字段不合法",
             "content": {
               "application/json": {
                 "schema": {
@@ -2036,6 +2029,15 @@
                 "schema": {
                   "$ref": "#/components/schemas/ApiError"
                 }
+              }
+            }
+          },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "503": {
+            "description": "邮件表尚未初始化",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ApiError" }
               }
             }
           }
