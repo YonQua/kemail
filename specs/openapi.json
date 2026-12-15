@@ -3,7 +3,7 @@
   "info": {
     "title": "kemail API",
     "version": "1.1.0",
-    "description": "临时邮箱 Worker，提供域名发现、发号与消费下一封邮件的接口。"
+    "description": "临时邮箱 Worker，提供域名发现、发号与获取最新匹配邮件的接口。"
   },
   "servers": [
     {
@@ -19,7 +19,7 @@
   "tags": [
     {
       "name": "external-core",
-      "description": "第三方业务、自动化脚本和 AI 最推荐直接接入的主链接口，围绕“发号、消费下一封邮件”这条最短路径收口。",
+      "description": "第三方业务、自动化脚本和 AI 最推荐直接接入的主链接口，围绕“发号、获取最新匹配邮件”这条最短路径收口。",
       "x-title": "对外集成接口 · 主链",
       "x-kicker": "External Core"
     },
@@ -69,8 +69,8 @@
         "method": "post",
         "path": "/api/messages/next",
         "kicker": "Step 2",
-        "title": "消费下一封邮件",
-        "description": "统一的公开消费入口。按 address 读取下一封邮件，并可选择 none、mark_read 或 delete 三种 effect。"
+        "title": "获取最新匹配邮件",
+        "description": "用 address 获取最新匹配邮件，默认只读。可通过 effect 选择标为已读或删除。"
       }
     ]
   },
@@ -1813,8 +1813,8 @@
         "tags": [
           "external-core"
         ],
-        "summary": "消费下一封邮件",
-        "description": "按 from、to、address、sender_contains、original_sender、original_recipient 筛选下一封邮件，至少提供一个条件，多个条件取交集。只读密钥仅可使用 effect=none，标记已读和删除需要消费密钥或管理员密钥，include_source=true 仅管理员可用。",
+        "summary": "获取最新匹配邮件",
+        "description": "按条件获取最新的一封匹配邮件，返回正文及相关信息。至少提供一个筛选条件，多个条件必须同时满足。默认只查询未读邮件，保留邮件及其已读状态。没有匹配时返回 `message: null`。",
         "security": [
           {
             "BearerAuth": []
@@ -1822,21 +1822,27 @@
         ],
         "requestBody": {
           "required": true,
+          "description": "六个筛选字段至少提供一个。每个传入的筛选值都必须有效，多个条件同时满足。",
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
+                "additionalProperties": false,
                 "properties": {
                   "address": {
-                    "type": "string"
+                    "type": "string",
+                    "pattern": "\\S",
+                    "description": "精确匹配实际投递地址。使用发号接口时，传入返回的 `mailbox.address`。"
                   },
                   "sender_contains": {
                     "type": "string",
+                    "pattern": "\\S",
                     "description": "可选的发件人包含匹配条件；与 address 同时提供时取交集。"
                   },
                   "unread_only": {
                     "type": "boolean",
-                    "default": true
+                    "default": true,
+                    "description": "默认 `true`，只匹配未读邮件。传 `false` 时也匹配已读邮件。"
                   },
                   "effect": {
                     "type": "string",
@@ -1845,27 +1851,33 @@
                       "mark_read",
                       "delete"
                     ],
-                    "default": "none"
+                    "default": "none",
+                    "description": "`none`（默认）只读，`mark_read` 标为已读，`delete` 删除匹配邮件。后两项需要消费密钥或管理员密钥。"
                   },
                   "include_source": {
                     "type": "boolean",
-                    "default": false
+                    "default": false,
+                    "description": "默认 `false`。传 `true` 时请求返回原始 MIME，仅管理员密钥可用。"
                   },
                   "original_sender": {
                     "type": "string",
+                    "pattern": "\\S",
                     "description": "精确匹配原始发件人邮箱，与其他条件取交集。"
                   },
                   "original_recipient": {
                     "type": "string",
+                    "pattern": "\\S",
                     "description": "精确匹配原始收件人邮箱（Duck 别名），与其他条件取交集。"
                   },
                   "from": {
                     "type": "string",
+                    "pattern": "\\S",
                     "description": "按阅读器显示的发件地址做字面包含匹配。"
                   },
                   "to": {
                     "type": "string",
-                    "description": "精确匹配阅读器显示的收件地址。"
+                    "pattern": "\\S",
+                    "description": "精确匹配阅读器显示的收件地址。有原始收件地址时使用它，否则匹配实际投递地址。"
                   }
                 },
                 "anyOf": [
@@ -2003,7 +2015,7 @@
             }
           },
           "400": {
-            "description": "缺少筛选条件或字段不合法",
+            "description": "缺少筛选条件、筛选值无效或传入未定义的字段",
             "content": {
               "application/json": {
                 "schema": {
@@ -2343,6 +2355,7 @@
             "name": "id",
             "in": "path",
             "required": true,
+            "example": 1,
             "schema": {
               "type": "integer"
             }
@@ -2420,6 +2433,7 @@
             "name": "id",
             "in": "path",
             "required": true,
+            "example": 1,
             "schema": {
               "type": "integer"
             }
@@ -2767,6 +2781,7 @@
             "name": "tag_id",
             "in": "path",
             "required": true,
+            "example": 1,
             "schema": {
               "type": "integer",
               "minimum": 1
@@ -2828,6 +2843,7 @@
             "name": "tag_id",
             "in": "path",
             "required": true,
+            "example": 1,
             "schema": {
               "type": "integer",
               "minimum": 1
@@ -2888,6 +2904,7 @@
             "name": "id",
             "in": "path",
             "required": true,
+            "example": 1,
             "schema": {
               "type": "integer",
               "minimum": 1
@@ -2965,6 +2982,7 @@
             "name": "id",
             "in": "path",
             "required": true,
+            "example": 1,
             "schema": {
               "type": "integer",
               "minimum": 1
@@ -2974,6 +2992,7 @@
             "name": "tag_id",
             "in": "path",
             "required": true,
+            "example": 1,
             "schema": {
               "type": "integer",
               "minimum": 1

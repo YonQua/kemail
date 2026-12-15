@@ -5,6 +5,8 @@ import { CopyButton } from '../../components/ui'
 import {
   buildCurlCommand,
   formatSchemaType,
+  getParameterExample,
+  getWritePathVariable,
   parseEndpointDetails,
 } from './openapi-utils'
 
@@ -49,7 +51,7 @@ export const EndpointCard = memo(function EndpointCard({
 
   const [exampleIndex, setExampleIndex] = useState(0)
   const selectedIndex = exampleIndex < parsed.reqExamples.length ? exampleIndex : 0
-  const curl = isOpen ? buildCurlCommand(method, path, parsed.reqExamples[selectedIndex]?.value) : ''
+  const curl = isOpen ? buildCurlCommand(method, path, parsed.reqExamples[selectedIndex]?.value, op.parameters) : ''
 
   const responseExample = parsed.resExamples.find(({ key }) => key === parsed.reqExamples[selectedIndex]?.key)
     ?? parsed.resExamples[0]
@@ -83,9 +85,35 @@ export const EndpointCard = memo(function EndpointCard({
             <p className="endpoint-desc">{renderInlineCode(op.description)}</p>
           )}
 
+          {['path', 'query'].map((location) => {
+            const parameters = (op.parameters || []).filter((parameter) => parameter.in === location)
+            if (parameters.length === 0) return null
+            return <div key={location} className="endpoint-section">
+              <div className="endpoint-section-title">{location === 'path' ? '路径参数' : '查询参数'}</div>
+              <div className="docs-table-wrap"><table className="docs-detail-table">
+                <thead><tr><th>参数</th><th>类型</th><th>是否必填</th><th>示例</th><th>说明</th></tr></thead>
+                <tbody>{parameters.map((parameter) => (
+                  <tr key={parameter.name}>
+                    <th scope="row"><code className="inline-code">{parameter.name}</code></th>
+                    <td className="mono">{formatSchemaType(parameter.schema || {})}</td>
+                    <td>{parameter.required ? '必填' : '可选'}</td>
+                    <td>{getParameterExample(parameter)}</td>
+                    <td>
+                      {renderInlineCode(parameter.description || parameter.schema?.description || '')}
+                      {getWritePathVariable(method, parameter) && (
+                        <div>执行前设置 <code className="inline-code">{getWritePathVariable(method, parameter)}</code></div>
+                      )}
+                    </td>
+                  </tr>
+                ))}</tbody>
+              </table></div>
+            </div>
+          })}
+
           {parsed.reqProps.length > 0 && (
             <div className="endpoint-section">
               <div className="endpoint-section-title">请求体（{op.requestBody?.required ? '必填' : '可选'}）</div>
+              {op.requestBody?.description && <p className="endpoint-desc">{renderInlineCode(op.requestBody.description)}</p>}
               <div className="docs-table-wrap"><table className="docs-detail-table">
                 <thead><tr><th>参数</th><th>类型</th><th>是否必填</th><th>说明</th></tr></thead>
                 <tbody>{parsed.reqProps.map(({ name, schema }) => {

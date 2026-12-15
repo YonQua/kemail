@@ -2,6 +2,7 @@ import type {
   OpenApiDoc,
   OpenApiMediaType,
   OpenApiOperation,
+  OpenApiParameter,
   OpenApiSchema,
 } from '../../api/analysis'
 
@@ -103,12 +104,34 @@ export function parseEndpointDetails(
   return { reqProps, reqRequired, reqExamples, responseFields, successStatus, resExamples }
 }
 
+export function getParameterExample(parameter: OpenApiParameter): string {
+  const example = parameter.example ?? parameter.schema?.example
+  return example === undefined ? (parameter.required ? `replace_${parameter.name}` : '') : String(example)
+}
+
+export function getWritePathVariable(method: string, parameter: OpenApiParameter): string | null {
+  if (parameter.in !== 'path' || method === 'GET' || method === 'HEAD') return null
+  return `KEMAIL_${parameter.name.toUpperCase()}`
+}
+
 export function buildCurlCommand(
   method: string,
   routePath: string,
-  requestExample?: unknown
+  requestExample?: unknown,
+  parameters: OpenApiParameter[] = []
 ): string {
-  const url = `${window.location.origin}${routePath}`
+  const query = new URLSearchParams()
+  let path = routePath
+  for (const parameter of parameters) {
+    const value = getParameterExample(parameter)
+    if (parameter.in === 'path') {
+      const variable = getWritePathVariable(method, parameter)
+      const segment = variable ? `\${${variable}:?Set ${variable}}` : encodeURIComponent(value)
+      path = path.replaceAll(`{${parameter.name}}`, segment)
+    }
+    if (parameter.in === 'query' && value !== '') query.set(parameter.name, value)
+  }
+  const url = `${window.location.origin}${path}${query.size ? `?${query}` : ''}`
   const lines = [`curl -X ${method} "${url}"`, '  -H "Authorization: Bearer ${KEMAIL_API_KEY}"']
   if (method === 'POST' || method === 'PUT') {
     const bodyStr = requestExample !== undefined ? JSON.stringify(requestExample) : '{}'

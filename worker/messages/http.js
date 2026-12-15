@@ -40,6 +40,20 @@ function parseOriginalFilters(get) {
   return { filters }
 }
 
+const MESSAGE_NEXT_TEXT_SELECTORS = [
+  ['address', 'address'],
+  ['sender_contains', 'sender'],
+  ['from', 'from'],
+  ['to', 'to'],
+]
+const MESSAGE_NEXT_FIELDS = new Set([
+  ...MESSAGE_NEXT_TEXT_SELECTORS.map(([field]) => field),
+  ...ORIGINAL_ADDRESS_FILTERS,
+  'unread_only',
+  'effect',
+  'include_source',
+])
+
 const MESSAGE_NEXT_EFFECTS = new Set(['none', 'mark_read', 'delete'])
 
 function missingMessagesTableResponse() {
@@ -82,17 +96,26 @@ async function parseMessagesNextPayload(request) {
     return { errorResponse: jsonResponse({ ok: false, error: 'Invalid request body' }, 400) }
   }
 
-  const address = normalizeAddress(payload?.address)
-  const senderContains = normalizeText(payload?.sender_contains)
+  if (Object.keys(payload).some((field) => !MESSAGE_NEXT_FIELDS.has(field))) {
+    return { errorResponse: jsonResponse({ ok: false, error: 'Invalid request fields' }, 400) }
+  }
+
+  const filters = {}
+  for (const [field, target] of MESSAGE_NEXT_TEXT_SELECTORS) {
+    if (!Object.hasOwn(payload, field)) continue
+    const value = normalizeText(payload[field])
+    if (!value) {
+      return { errorResponse: jsonResponse({ ok: false, error: `Invalid ${field}` }, 400) }
+    }
+    filters[target] = value
+  }
+
   const originals = parseOriginalFilters((field) => payload[field])
   if (originals.errorResponse) return originals
-  const from = normalizeText(payload?.from)
-  const to = normalizeText(payload?.to)
-  if ((payload?.from != null && typeof payload.from !== 'string') ||
-      (payload?.to != null && !normalizeOriginalAddress(payload.to))) {
-    return { errorResponse: jsonResponse({ ok: false, error: 'Invalid from or to' }, 400) }
+  if (filters.to && !normalizeOriginalAddress(filters.to)) {
+    return { errorResponse: jsonResponse({ ok: false, error: 'Invalid to' }, 400) }
   }
-  const filters = { address, sender: senderContains, from, to, ...originals.filters }
+  Object.assign(filters, originals.filters)
   if (!hasMessageAddressFilter(filters)) {
     return {
       errorResponse: jsonResponse(

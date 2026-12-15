@@ -21,10 +21,20 @@ export interface OpenApiMediaType {
   examples?: Record<string, { summary?: string; value?: unknown }>
 }
 
+export interface OpenApiParameter {
+  name: string
+  in: string
+  required?: boolean
+  description?: string
+  example?: unknown
+  schema?: OpenApiSchema
+}
+
 export interface OpenApiOperation {
   summary?: string
   description?: string
   tags?: string[]
+  parameters?: OpenApiParameter[]
   requestBody?: {
     required?: boolean
     description?: string
