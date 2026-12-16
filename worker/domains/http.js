@@ -1,3 +1,4 @@
+import { handleDuckIssue } from '../duck/http.js'
 import { parseJsonPayload } from '../http/request-input.js'
 import { jsonResponse } from '../http/response.js'
 import { logError } from '../shared/logging.js'
@@ -102,12 +103,16 @@ export async function handleIssuableDomainsRequest({ env }) {
   }
 }
 
-export async function handleMailboxCreateRequest({ request, env }) {
+export async function handleMailboxCreateRequest({ request, env, role }) {
   const options = await readMailboxOptions(request)
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     return jsonResponse({ ok: false, error: 'Invalid request body' }, 400)
   }
 
+  const domains = Array.isArray(options.domain) ? options.domain : [options.domain]
+  if (domains.some(domain => typeof domain === 'string' && domain.trim().toLowerCase() === 'duck.com')) {
+    return handleDuckIssue({ request, env, role, input: options })
+  }
   try {
     const mailbox = await issueMailbox(env, options)
     return jsonResponse({ ok: true, mailbox })

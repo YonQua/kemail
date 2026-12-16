@@ -1,3 +1,4 @@
+import { DUCK_ADMIN_ROUTES, duckAdminHandler } from '../duck/http.js'
 import { issueInboxTicket, openInboxSocket, verifyInboxUpgrade } from '../messages/inbox-push.js'
 import { API_AUTH_LEVEL, API_RATE_LIMIT_CLASS } from './policy.js'
 import { listTags, listRecipientDomains, attachRecipientTag, detachRecipientTag, renameTag, deleteTag } from '../messages/tags.js'
@@ -14,6 +15,15 @@ function defineRoute(definition) {
 }
 
 const API_ROUTE_DEFINITIONS = Object.freeze([
+  ...DUCK_ADMIN_ROUTES.map(([path, action, readOnly]) => defineRoute({
+    path: `/api/admin/duck/${path}`,
+    operations: { POST: {
+      auth: API_AUTH_LEVEL.ADMIN,
+      rateLimit: readOnly
+        ? API_RATE_LIMIT_CLASS.ADMIN_READ : API_RATE_LIMIT_CLASS.WRITE,
+      run: duckAdminHandler(action),
+    } },
+  })),
   defineRoute({
     path: '/api/version',
     operations: {

@@ -183,3 +183,13 @@ export function readMessagePage(env, filters, page) {
     count ? env.DB.prepare(count.sql).bind(...count.params).first() : null,
   ])
 }
+
+export async function summarizeRecipients(env, addresses) {
+  if (!addresses.length) return new Map()
+  const { results } = await env.DB.prepare(`
+    SELECT recipient_key, count(*) FILTER (WHERE is_read = 0) AS unread_count,
+      max(received_at) AS last_received_at
+    FROM emails WHERE recipient_key IN (${addresses.map(() => '?').join(',')})
+    GROUP BY recipient_key`).bind(...addresses).all()
+  return new Map(results.map(({ recipient_key, ...summary }) => [recipient_key, summary]))
+}

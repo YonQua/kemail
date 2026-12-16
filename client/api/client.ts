@@ -5,12 +5,15 @@ export class ApiError extends Error {
   status: number
   code: string
   retryAfterSeconds: number
+  operationStatus: string | null = null
+  operationId: string | null
 
-  constructor(message: string, status: number, code = '', retryAfterSeconds = 0) {
+  constructor(message: string, status: number, code = '', retryAfterSeconds = 0, operationId: string | null = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    this.operationId = operationId
     this.retryAfterSeconds = retryAfterSeconds
   }
 }
@@ -86,12 +89,15 @@ export async function apiFetch<T = Record<string, unknown>>(
       (data && String(data.error || data.message || '')) ||
       text ||
       `Server Error: ${response.status}`
-    throw new ApiError(
+    const error = new ApiError(
       message,
       response.status,
       String(data?.code || ''),
-      Number(response.headers.get('Retry-After') || 0)
+      Number(response.headers.get('Retry-After') || 0),
+      typeof data?.operation_id === 'string' ? data.operation_id : null
     )
+    error.operationStatus = typeof data?.status === 'string' ? data.status : null
+    throw error
   }
 
   return (data || {}) as T

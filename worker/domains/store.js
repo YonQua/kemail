@@ -165,7 +165,7 @@ export async function syncManagedDomains(env, zones, syncedAt, options = {}) {
 
 export async function listIssuableDomains(env) {
   const out = await env.DB.prepare(
-    'SELECT domain FROM managed_domains WHERE issuable_enabled = 1 AND zone_status = ? ORDER BY domain ASC'
+    "SELECT domain FROM managed_domains WHERE issuable_enabled = 1 AND zone_status = ? AND lower(trim(domain)) <> 'duck.com' ORDER BY domain ASC"
   )
     .bind('active')
     .all()

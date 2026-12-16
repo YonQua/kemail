@@ -51,7 +51,8 @@ export const EndpointCard = memo(function EndpointCard({
 
   const [exampleIndex, setExampleIndex] = useState(0)
   const selectedIndex = exampleIndex < parsed.reqExamples.length ? exampleIndex : 0
-  const curl = isOpen ? buildCurlCommand(method, path, parsed.reqExamples[selectedIndex]?.value, op.parameters) : ''
+  const example = parsed.reqExamples[selectedIndex]
+  const curl = isOpen ? buildCurlCommand(method, path, example?.value, op.parameters, example?.headers, example?.timeout) : ''
 
   const responseExample = parsed.resExamples.find(({ key }) => key === parsed.reqExamples[selectedIndex]?.key)
     ?? parsed.resExamples[0]
@@ -85,11 +86,11 @@ export const EndpointCard = memo(function EndpointCard({
             <p className="endpoint-desc">{renderInlineCode(op.description)}</p>
           )}
 
-          {['path', 'query'].map((location) => {
+          {['path', 'query', 'header'].map((location) => {
             const parameters = (op.parameters || []).filter((parameter) => parameter.in === location)
             if (parameters.length === 0) return null
             return <div key={location} className="endpoint-section">
-              <div className="endpoint-section-title">{location === 'path' ? '路径参数' : '查询参数'}</div>
+              <div className="endpoint-section-title">{location === 'header' ? '请求头' : location === 'path' ? '路径参数' : '查询参数'}</div>
               <div className="docs-table-wrap"><table className="docs-detail-table">
                 <thead><tr><th>参数</th><th>类型</th><th>是否必填</th><th>示例</th><th>说明</th></tr></thead>
                 <tbody>{parameters.map((parameter) => (

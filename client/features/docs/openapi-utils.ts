@@ -18,7 +18,7 @@ export interface OpenApiEndpointItem {
 export interface ParsedEndpointDetails {
   reqProps: Array<{ name: string; schema: OpenApiSchema }>
   reqRequired: Set<string>
-  reqExamples: Array<{ key: string; label: string; value: unknown }>
+  reqExamples: Array<{ key: string; label: string; value: unknown; headers?: Record<string, string>; timeout?: number }>
   responseFields: Array<{ name: string; schema: OpenApiSchema }>
   successStatus?: string
   resExamples: ReturnType<typeof readMediaExamples>
@@ -53,9 +53,13 @@ export function resolveSchema(
 }
 
 function readMediaExamples(media: OpenApiMediaType | undefined) {
-  const examples = Object.entries(media?.examples || {})
+  const examples: ParsedEndpointDetails['reqExamples'] = Object.entries(media?.examples || {})
     .filter(([, example]) => example?.value !== undefined)
-    .map(([key, example]) => ({ key, label: example.summary || key, value: example.value }))
+    .map(([key, example]) => {
+      const details = example as { 'x-request-headers'?: Record<string, string>; 'x-request-timeout-seconds'?: number }
+      return { key, label: example.summary || key, value: example.value,
+        headers: details['x-request-headers'], timeout: details['x-request-timeout-seconds'] }
+    })
   if (media?.example !== undefined) {
     examples.unshift({ key: '', label: '推荐示例', value: media.example })
   }
@@ -118,7 +122,9 @@ export function buildCurlCommand(
   method: string,
   routePath: string,
   requestExample?: unknown,
-  parameters: OpenApiParameter[] = []
+  parameters: OpenApiParameter[] = [],
+  headers: Record<string, string> = {},
+  timeout?: number
 ): string {
   const query = new URLSearchParams()
   let path = routePath
@@ -133,6 +139,10 @@ export function buildCurlCommand(
   }
   const url = `${window.location.origin}${path}${query.size ? `?${query}` : ''}`
   const lines = [`curl -X ${method} "${url}"`, '  -H "Authorization: Bearer ${KEMAIL_API_KEY}"']
+  if (timeout) lines.push(`  --max-time ${timeout}`)
+  for (const [name, variable] of Object.entries(headers)) {
+    lines.push(`  -H "${name}: \${${variable}:?Set ${variable}}"`)
+  }
   if (method === 'POST' || method === 'PUT') {
     const bodyStr = requestExample !== undefined ? JSON.stringify(requestExample) : '{}'
     lines.push('  -H "Content-Type: application/json"', `  -d '${bodyStr.replaceAll("'", `'"'"'`)}'`)

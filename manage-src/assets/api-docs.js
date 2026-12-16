@@ -54,6 +54,8 @@
             key,
             label: item.summary || key,
             value: item.value,
+            headers: item['x-request-headers'],
+            timeout: item['x-request-timeout-seconds'],
           }))
       )
     }
@@ -144,13 +146,17 @@
     return JSON.stringify(String(value))
   }
 
-  function buildCurlExample(method, url, requestBody) {
+  function buildCurlExample(method, url, requestBody, headers = {}, timeout) {
     const lines = [
       `curl -X ${method.toUpperCase()} "${url}"`,
       '  -H "Authorization: Bearer YOUR_TOKEN"',
       '  -H "Accept: application/json"',
     ]
 
+    if (timeout) lines.push(`  --max-time ${timeout}`)
+    for (const [name, variable] of Object.entries(headers)) {
+      lines.push(`  -H "${name}: \${${variable}:?Set ${variable}}"`)
+    }
     if (requestBody != null) {
       lines.push('  -H "Content-Type: application/json"')
       lines.push(`  -d '${prettyJson(requestBody).replaceAll("'", `'"'"'`)}'`)
@@ -159,7 +165,7 @@
     return lines.join(' \\\n')
   }
 
-  function buildPythonExample(method, url, requestBody) {
+  function buildPythonExample(method, url, requestBody, headers = {}, timeout = 30) {
     const lines = [
       'import requests',
       '',
@@ -169,6 +175,10 @@
       '    "Accept": "application/json",',
     ]
 
+    if (Object.keys(headers).length) lines.unshift('import os')
+    for (const [name, variable] of Object.entries(headers)) {
+      lines.push(`    "${name}": os.environ["${variable}"],`)
+    }
     if (requestBody != null) {
       lines.push('    "Content-Type": "application/json",')
     }
@@ -181,22 +191,28 @@
     if (requestBody != null) {
       lines.push(`    json=${toPythonLiteral(requestBody, 4).replace(/\n/g, '\n    ')},`)
     }
-    lines.push('    timeout=30,')
+    lines.push(`    timeout=${timeout},`)
     lines.push(')')
     lines.push('response.raise_for_status()')
     lines.push('print(response.json())')
     return lines.join('\n')
   }
 
-  function buildJsExample(method, url, requestBody) {
+  function buildJsExample(method, url, requestBody, headers = {}, timeout) {
     const lines = [
       `const response = await fetch("${url}", {`,
       `  method: "${method.toUpperCase()}",`,
+      ...(timeout ? [`  signal: AbortSignal.timeout(${timeout * 1000}),`] : []),
       '  headers: {',
       '    "Authorization": "Bearer YOUR_TOKEN",',
       '    "Accept": "application/json",',
     ]
 
+    for (const [name, variable] of Object.entries(headers)) {
+      lines.unshift(`const ${variable} = "" // 填入请求编号，重试沿用原值`,
+        `if (!${variable}) throw new Error("Set ${variable}")`)
+      lines.push(`    "${name}": ${variable},`)
+    }
     if (requestBody != null) {
       lines.push('    "Content-Type": "application/json",')
     }
@@ -220,7 +236,7 @@
     const rows = parameters.filter((parameter) => parameter?.in === location)
     if (rows.length === 0) return ''
 
-    const locationLabel = location === 'path' ? '路径参数' : '查询参数'
+    const locationLabel = location === 'header' ? '请求头' : location === 'path' ? '路径参数' : '查询参数'
     const body = rows
       .map((parameter) => {
         const example = getParameterExample(parameter)
@@ -339,7 +355,7 @@
               aria-pressed="${index === 0}">${escapeHtml(label)}</button>`).join('')}
         </div>
         <div class="docs-view__code-output">
-          ${renderCodeBlock(buildCurlExample(operation.method, url, scenarios[0]?.value), '复制 cURL')}
+          ${renderCodeBlock(buildCurlExample(operation.method, url, scenarios[0]?.value, scenarios[0]?.headers, scenarios[0]?.timeout), '复制 cURL')}
         </div>
       </div>
     </section>`
@@ -425,6 +441,7 @@
       </div>
       ${renderParameterTable(parameters, 'path')}
       ${renderParameterTable(parameters, 'query')}
+      ${renderParameterTable(parameters, 'header')}
       ${renderRequestBody(operation, spec)}
       ${renderCodeExamples(serverUrl, pathKey, pathItem, operation)}
       ${renderResponseExample(operation, spec)}
@@ -739,8 +756,8 @@
 
       function update() {
         const { build, copyLabel } = exampleLanguages[language]
-        const body = scenarios[scenario?.selectedIndex ?? 0]?.value
-        output.innerHTML = renderCodeBlock(build(method, url, body), copyLabel)
+        const example = scenarios[scenario?.selectedIndex ?? 0]
+        output.innerHTML = renderCodeBlock(build(method, url, example?.value, example?.headers, example?.timeout), copyLabel)
         bindCopyButtons(output)
       }
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
+  AtSign,
   BarChart3,
   BookOpen,
   Globe,
@@ -56,6 +57,7 @@ export function AppShell({
     { id: 'inbox', label: '收件箱', icon: <Inbox size={16} /> },
     { id: 'dashboard', label: '数据看板', icon: <BarChart3 size={16} /> },
     { id: 'domains', label: '域名池', icon: <Globe size={16} />, adminOnly: true },
+    { id: 'duck', label: 'Duck 邮箱', icon: <AtSign size={16} />, adminOnly: true },
     { id: 'governance', label: '邮件治理', icon: <ShieldCheck size={16} />, adminOnly: true },
     { id: 'docs', label: '文档中心', icon: <BookOpen size={16} /> },
   ]

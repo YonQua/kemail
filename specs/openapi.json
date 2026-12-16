@@ -52,6 +52,12 @@
       "description": "邮件治理配置与广告邮件自动清理规则，主要供管理员配置保留策略、预览命中和手工/定时执行清理。",
       "x-title": "后台管理接口 · 邮件治理",
       "x-kicker": "Admin Governance"
+    },
+    {
+      "name": "admin-duck",
+      "description": "管理发号账号、别名及异常申请。",
+      "x-title": "后台管理接口 · Duck 邮箱",
+      "x-kicker": "Admin Duck"
     }
   ],
   "x-docs": {
@@ -70,7 +76,7 @@
         "path": "/api/messages/next",
         "kicker": "Step 2",
         "title": "获取最新匹配邮件",
-        "description": "用 address 获取最新匹配邮件，默认只读。可通过 effect 选择标为已读或删除。"
+        "description": "普通邮箱传 address，Duck 别名传 to，默认只读。可通过 effect 选择标为已读或删除。"
       }
     ]
   },
@@ -94,6 +100,96 @@
             }
           }
         }
+      },
+      "Duck400": {
+        "description": "INVALID_INPUT，检查字段",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Duck401": {
+        "description": "未通过鉴权",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Duck403": {
+        "description": "需要管理员权限",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Duck404": {
+        "description": "ACCOUNT_NOT_FOUND 或 ALIAS_NOT_FOUND，检查归属",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Duck409": {
+        "description": "OPERATION_CONFLICT、TOKEN_INVALID 或 NO_ELIGIBLE_ACCOUNT，刷新状态后核对",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Duck429": {
+        "description": "请求限流、上游限流或本地额度耗尽，检查错误码",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Duck500": {
+        "description": "PERSISTENCE_FAILED，先查询申请结果",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Duck502": {
+        "description": "UPSTREAM_ERROR，上游响应异常",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "Duck504": {
+        "description": "RESULT_UNKNOWN，核对申请或回查转发状态",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
       }
     },
     "securitySchemes": {
@@ -101,7 +197,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "API Key",
-        "description": "统一使用 Authorization: Bearer <TOKEN>。只读密钥用于只读查询，消费密钥可通过 next 标记已读或删除，管理员密钥额外允许后台写入和原始 MIME。三者均可查域名和发号。"
+        "description": "统一使用 Authorization: Bearer <TOKEN>。只读密钥用于只读查询，消费密钥可通过 next 标记已读或删除，管理员密钥额外允许后台写入和原始 MIME。三者均可查域名和申请普通邮箱，Duck 发号仅限消费或管理员密钥。"
       }
     },
     "schemas": {
@@ -114,6 +210,18 @@
           },
           "error": {
             "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "业务错误码"
+          },
+          "operation_id": {
+            "type": "string",
+            "description": "申请操作编号"
+          },
+          "status": {
+            "type": "string",
+            "description": "申请状态"
           }
         },
         "required": [
@@ -353,10 +461,12 @@
         "properties": {
           "address": {
             "type": "string",
-            "description": "生成的完整邮箱地址。取信时将它原样传给 `POST /api/messages/next` 的 `address`。"
+            "description": "生成的完整邮箱地址。使用 `POST /api/messages/next` 取信时，Duck 别名传给 `to`，普通邮箱传给 `address`。"
           }
         },
-        "required": ["address"]
+        "required": [
+          "address"
+        ]
       },
       "MessageSummary": {
         "type": "object",
@@ -539,10 +649,1412 @@
           "original_sender",
           "original_recipient"
         ]
+      },
+      "DuckAccount": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "个人地址，兼容字段"
+          },
+          "duck_address": {
+            "type": "string",
+            "description": "个人 Duck 地址，需包含 @duck.com"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "本地发号开关"
+          },
+          "revision": {
+            "type": "integer",
+            "description": "并发更新版本号",
+            "minimum": 0
+          },
+          "daily_limit": {
+            "type": "integer",
+            "description": "UTC 每日预算，默认 30，零表示没有额度",
+            "minimum": 0
+          },
+          "token_status": {
+            "type": "string",
+            "description": "令牌状态",
+            "enum": [
+              "valid",
+              "invalid",
+              "unchecked",
+              "missing"
+            ]
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "最近校验时间"
+          },
+          "rate_limited_until": {
+            "type": ["string", "null"],
+            "description": "Duck 上游限制的解除时间，UTC"
+          },
+          "removed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "本地移除时间"
+          }
+        },
+        "required": [
+          "address",
+          "duck_address",
+          "enabled",
+          "revision",
+          "daily_limit",
+          "token_status",
+          "checked_at",
+          "removed_at"
+        ]
+      },
+      "DuckAccountUsage": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "个人地址，兼容字段"
+          },
+          "duck_address": {
+            "type": "string",
+            "description": "个人 Duck 地址，需包含 @duck.com"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "本地发号开关"
+          },
+          "revision": {
+            "type": "integer",
+            "description": "并发更新版本号",
+            "minimum": 0
+          },
+          "daily_limit": {
+            "type": "integer",
+            "description": "UTC 每日预算，默认 30，零表示没有额度",
+            "minimum": 0
+          },
+          "token_status": {
+            "type": "string",
+            "description": "令牌状态",
+            "enum": [
+              "valid",
+              "invalid",
+              "unchecked",
+              "missing"
+            ]
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "最近校验时间"
+          },
+          "rate_limited_until": {
+            "type": ["string", "null"],
+            "description": "Duck 上游限制的解除时间，UTC"
+          },
+          "removed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "本地移除时间"
+          },
+          "issued_today": {
+            "type": "integer",
+            "description": "今日成功数",
+            "minimum": 0
+          },
+          "occupied_today": {
+            "type": "integer",
+            "description": "今日已占额度",
+            "minimum": 0
+          },
+          "remaining_today": {
+            "type": "integer",
+            "description": "今日上限减占用，最低为零",
+            "minimum": 0
+          },
+          "can_issue": {
+            "type": "boolean",
+            "description": "当前满足发号条件且有剩余额度"
+          },
+          "alias_count": {
+            "type": "integer",
+            "description": "已生成及导入的别名总数",
+            "minimum": 0
+          },
+          "generation_count": {
+            "type": "integer",
+            "description": "生成请求总数，不含导入记录",
+            "minimum": 0
+          },
+          "review_count": {
+            "type": "integer",
+            "description": "全部未结申请数，包含处理中",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "address",
+          "duck_address",
+          "enabled",
+          "revision",
+          "daily_limit",
+          "token_status",
+          "checked_at",
+          "removed_at",
+          "issued_today",
+          "occupied_today",
+          "remaining_today",
+          "can_issue",
+          "review_count",
+          "alias_count",
+          "generation_count"
+        ]
+      },
+      "DuckOperation": {
+        "type": "object",
+        "properties": {
+          "operation_id": {
+            "type": "string",
+            "description": "申请操作编号"
+          },
+          "duck_address": {
+            "type": "string",
+            "description": "个人 Duck 地址，需包含 @duck.com"
+          },
+          "status": {
+            "type": "string",
+            "description": "发号结果，超过 60 秒未结算的申请显示为 unknown",
+            "enum": [
+              "succeeded",
+              "imported",
+              "pending",
+              "unknown",
+              "failed",
+              "unrecoverable"
+            ]
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "成功或导入的别名"
+          },
+          "created_at": {
+            "type": "string",
+            "description": "申请或导入时间"
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "最近结算时间"
+          },
+          "day": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "领取额度的 UTC 日期，导入为空"
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "幂等键"
+          },
+          "selection": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "指定账号，自动选择时为空"
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "异常原因"
+          },
+          "evidence_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "人工核对依据"
+          },
+          "unread_count": {
+            "type": "integer",
+            "description": "当前未读数",
+            "minimum": 0
+          },
+          "last_received_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "当前保留邮件的最近收信时间"
+          }
+        },
+        "required": [
+          "operation_id",
+          "duck_address",
+          "status",
+          "address",
+          "created_at",
+          "updated_at",
+          "day",
+          "request_id",
+          "selection",
+          "code",
+          "evidence_ref"
+        ]
       }
     }
   },
   "paths": {
+    "/api/admin/duck/get-alias-status": {
+      "post": {
+        "tags": [
+          "admin-duck"
+        ],
+        "summary": "查询别名转发状态",
+        "operationId": "duckGetAliasStatus",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "duck_address": {
+                    "type": "string",
+                    "description": "个人 Duck 地址，需包含 @duck.com"
+                  },
+                  "operation_id": {
+                    "type": "string",
+                    "description": "申请操作编号"
+                  }
+                },
+                "required": [
+                  "duck_address",
+                  "operation_id"
+                ]
+              },
+              "example": {
+                "duck_address": "owner@duck.com",
+                "operation_id": "11111111-2222-4333-8444-555555555555"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "address": {
+                      "type": "string",
+                      "description": "生成的完整别名"
+                    },
+                    "active": {
+                      "type": "boolean",
+                      "description": "上游别名转发是否启用"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "address",
+                    "active"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "address": "silver-example@duck.com",
+                  "active": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Duck400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Duck401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Duck403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Duck404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Duck409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Duck429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Duck500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Duck502"
+          }
+        },
+        "description": "只能查询归属该账号的已生成或已导入别名。"
+      }
+    },
+    "/api/admin/duck/set-alias-active": {
+      "post": {
+        "tags": [
+          "admin-duck"
+        ],
+        "summary": "设置别名转发状态",
+        "operationId": "duckSetAliasActive",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "duck_address": {
+                    "type": "string",
+                    "description": "个人 Duck 地址，需包含 @duck.com"
+                  },
+                  "operation_id": {
+                    "type": "string",
+                    "description": "申请操作编号"
+                  },
+                  "active": {
+                    "type": "boolean",
+                    "description": "上游别名转发是否启用"
+                  }
+                },
+                "required": [
+                  "duck_address",
+                  "operation_id",
+                  "active"
+                ]
+              },
+              "example": {
+                "duck_address": "owner@duck.com",
+                "operation_id": "11111111-2222-4333-8444-555555555555",
+                "active": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "address": {
+                      "type": "string",
+                      "description": "生成的完整别名"
+                    },
+                    "active": {
+                      "type": "boolean",
+                      "description": "上游别名转发是否启用"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "address",
+                    "active"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "address": "silver-example@duck.com",
+                  "active": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Duck400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Duck401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Duck403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Duck404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Duck409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Duck429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Duck500"
+          },
+          "504": {
+            "$ref": "#/components/responses/Duck504"
+          }
+        },
+        "description": "停用后不再转发新邮件。结果未知时先重新查询状态。"
+      }
+    },
+    "/api/admin/duck/list-accounts": {
+      "post": {
+        "tags": [
+          "admin-duck"
+        ],
+        "summary": "列出 Duck 账号和额度",
+        "operationId": "duckListAccounts",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {}
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "accounts": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DuckAccountUsage"
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "accounts"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "accounts": [
+                    {
+                      "duck_address": "owner@duck.com",
+                      "address": "owner@duck.com",
+                      "revision": 2,
+                      "enabled": true,
+                      "token_status": "valid",
+                      "daily_limit": 30,
+                      "checked_at": "2026-12-15T08:00:00.000Z",
+                      "removed_at": null,
+                      "issued_today": 1,
+                      "occupied_today": 1,
+                      "remaining_today": 29,
+                      "can_issue": true,
+                      "review_count": 0,
+                      "alias_count": 1,
+                      "generation_count": 1
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Duck400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Duck401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Duck403"
+          },
+          "429": {
+            "$ref": "#/components/responses/Duck429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Duck500"
+          }
+        },
+        "description": "包含已移除账号。用量按 UTC 日计算，未结申请跨日统计。"
+      }
+    },
+    "/api/admin/duck/save-account": {
+      "post": {
+        "tags": [
+          "admin-duck"
+        ],
+        "summary": "保存 Duck 账号",
+        "operationId": "duckSaveAccount",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "duck_address": {
+                    "type": "string",
+                    "description": "个人 Duck 地址，需包含 @duck.com"
+                  },
+                  "DUCK_TOKEN": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "description": "发号令牌，仅写入",
+                    "maxLength": 4096
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "description": "并发更新版本号",
+                    "minimum": 0
+                  },
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "本地发号开关"
+                  },
+                  "daily_limit": {
+                    "type": "integer",
+                    "description": "UTC 每日预算，默认 30，零表示没有额度",
+                    "minimum": 0
+                  },
+                  "restore": {
+                    "type": "boolean",
+                    "description": "恢复已移除账号"
+                  }
+                },
+                "required": [
+                  "duck_address"
+                ]
+              },
+              "example": {
+                "duck_address": "owner@duck.com",
+                "DUCK_TOKEN": "YOUR_DUCK_TOKEN",
+                "enabled": true,
+                "daily_limit": 30
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "account": {
+                      "$ref": "#/components/schemas/DuckAccount"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "account"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "account": {
+                    "duck_address": "owner@duck.com",
+                    "address": "owner@duck.com",
+                    "revision": 1,
+                    "enabled": true,
+                    "token_status": "valid",
+                    "daily_limit": 30,
+                    "checked_at": "2026-12-15T08:00:00.000Z",
+                    "removed_at": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Duck400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Duck401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Duck403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Duck409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Duck429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Duck500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Duck502"
+          }
+        },
+        "description": "新增或恢复必须提供令牌，编辑或恢复必须传当前版本。恢复后默认停用。"
+      }
+    },
+    "/api/admin/duck/check-token": {
+      "post": {
+        "tags": [
+          "admin-duck"
+        ],
+        "summary": "校验 Duck 令牌",
+        "operationId": "duckCheckToken",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "duck_address": {
+                    "type": "string",
+                    "description": "个人 Duck 地址，需包含 @duck.com"
+                  }
+                },
+                "required": [
+                  "duck_address"
+                ]
+              },
+              "example": {
+                "duck_address": "owner@duck.com"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "account": {
+                      "$ref": "#/components/schemas/DuckAccount"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "account"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "account": {
+                    "duck_address": "owner@duck.com",
+                    "address": "owner@duck.com",
+                    "revision": 2,
+                    "enabled": true,
+                    "token_status": "valid",
+                    "daily_limit": 30,
+                    "checked_at": "2026-12-15T08:00:00.000Z",
+                    "removed_at": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Duck400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Duck401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Duck403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Duck404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Duck409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Duck429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Duck500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Duck502"
+          }
+        },
+        "description": "使用保存的令牌校验并更新状态，检查 account.token_status。"
+      }
+    },
+    "/api/admin/duck/remove-account": {
+      "post": {
+        "tags": [
+          "admin-duck"
+        ],
+        "summary": "移除 Duck 账号",
+        "operationId": "duckRemoveAccount",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "duck_address": {
+                    "type": "string",
+                    "description": "个人 Duck 地址，需包含 @duck.com"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "description": "并发更新版本号",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "duck_address",
+                  "revision"
+                ]
+              },
+              "example": {
+                "duck_address": "owner@duck.com",
+                "revision": 2
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "account": {
+                      "$ref": "#/components/schemas/DuckAccount"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "account"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "account": {
+                    "duck_address": "owner@duck.com",
+                    "address": "owner@duck.com",
+                    "revision": 3,
+                    "enabled": false,
+                    "token_status": "missing",
+                    "daily_limit": 30,
+                    "checked_at": null,
+                    "removed_at": "2026-12-15T08:00:00.000Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Duck400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Duck401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Duck403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Duck404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Duck409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Duck429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Duck500"
+          }
+        },
+        "description": "仅限已停用且无未结申请的账号。清除本地令牌，保留历史。"
+      }
+    },
+    "/api/admin/duck/issue-alias": {
+      "post": {
+        "tags": [
+          "admin-duck"
+        ],
+        "summary": "生成 Duck 别名",
+        "operationId": "duckIssueAlias",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "duck_address": {
+                    "type": "string",
+                    "description": "个人 Duck 地址，需包含 @duck.com"
+                  },
+                  "request_id": {
+                    "type": "string",
+                    "description": "申请幂等键",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                }
+              },
+              "example": {
+                "request_id": "example-request-1"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "operation_id": {
+                      "type": "string",
+                      "description": "申请操作编号"
+                    },
+                    "duck_address": {
+                      "type": "string",
+                      "description": "个人 Duck 地址，需包含 @duck.com"
+                    },
+                    "mailbox": {
+                      "$ref": "#/components/schemas/Mailbox"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "operation_id",
+                    "duck_address",
+                    "mailbox"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "duck_address": "owner@duck.com",
+                  "operation_id": "11111111-2222-4333-8444-555555555555",
+                  "mailbox": {
+                    "address": "silver-example@duck.com"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Duck400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Duck401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Duck403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Duck404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Duck409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Duck429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Duck500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Duck502"
+          },
+          "504": {
+            "$ref": "#/components/responses/Duck504"
+          }
+        },
+        "description": "省略账号时优先使用当天占用最少的可用账号，占用相同时按地址排序。自动模式遇到已明确拒绝的上游限额或令牌失效时，服务端换号，沿用原申请编号。结果未知时停止换号。每次新申请使用新 request_id，重试原申请必须沿用原值。"
+      }
+    },
+    "/api/admin/duck/list-history": {
+      "post": {
+        "tags": [
+          "admin-duck"
+        ],
+        "summary": "查询别名和发号记录",
+        "operationId": "duckListHistory",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "duck_address": {
+                    "type": "string",
+                    "description": "个人 Duck 地址，需包含 @duck.com"
+                  },
+                  "day": {
+                    "type": "string",
+                    "description": "UTC 日期 YYYY-MM-DD",
+                    "format": "date"
+                  },
+                  "cursor": {
+                    "type": "string",
+                    "description": "同一筛选条件下的 next_cursor"
+                  },
+                  "view": {
+                    "type": "string",
+                    "description": "查询视图",
+                    "enum": [
+                      "aliases",
+                      "log",
+                      "review",
+                      "all"
+                    ]
+                  },
+                  "query": {
+                    "type": "string",
+                    "description": "搜索账号、别名或操作编号",
+                    "maxLength": 256
+                  },
+                  "status": {
+                    "type": "string",
+                    "description": "发号结果，超过 60 秒未结算的申请显示为 unknown",
+                    "enum": [
+                      "succeeded",
+                      "imported",
+                      "pending",
+                      "unknown",
+                      "failed",
+                      "unrecoverable"
+                    ]
+                  }
+                },
+                "anyOf": [
+                  {
+                    "required": [
+                      "duck_address"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "view"
+                    ]
+                  }
+                ]
+              },
+              "example": {
+                "view": "aliases"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "history": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DuckOperation"
+                      }
+                    },
+                    "next_cursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "下一页游标，末页为空"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "history",
+                    "next_cursor"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "history": [
+                    {
+                      "duck_address": "owner@duck.com",
+                      "operation_id": "11111111-2222-4333-8444-555555555555",
+                      "address": "silver-example@duck.com",
+                      "status": "succeeded",
+                      "created_at": "2026-12-15T08:00:00.000Z",
+                      "updated_at": "2026-12-15T08:00:00.000Z",
+                      "day": "2026-12-15",
+                      "request_id": "example-request-1",
+                      "selection": null,
+                      "code": null,
+                      "evidence_ref": null,
+                      "unread_count": 0,
+                      "last_received_at": null
+                    }
+                  ],
+                  "next_cursor": null
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Duck400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Duck401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Duck403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Duck404"
+          },
+          "429": {
+            "$ref": "#/components/responses/Duck429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Duck500"
+          }
+        },
+        "description": "指定 view 可跨账号。aliases 返回已生成和导入的别名，log 仅返回 Kemail 生成请求，不包含导入记录和邮件摘要，review 返回未结申请，all 返回全部状态。aliases 和 all 中有地址的记录附邮件摘要。省略 view 时必须指定账号，保留原按账号查询。每页最多 50 条。"
+      }
+    },
+    "/api/admin/duck/get-operation": {
+      "post": {
+        "tags": [
+          "admin-duck"
+        ],
+        "summary": "查询申请结果",
+        "operationId": "duckGetOperation",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "operation_id": {
+                    "type": "string",
+                    "description": "申请操作编号"
+                  }
+                },
+                "required": [
+                  "operation_id"
+                ]
+              },
+              "example": {
+                "operation_id": "11111111-2222-4333-8444-555555555555"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "operation": {
+                      "$ref": "#/components/schemas/DuckOperation"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "operation"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "operation": {
+                    "duck_address": "owner@duck.com",
+                    "operation_id": "11111111-2222-4333-8444-555555555555",
+                    "address": "silver-example@duck.com",
+                    "status": "succeeded",
+                    "created_at": "2026-12-15T08:00:00.000Z",
+                    "updated_at": "2026-12-15T08:00:00.000Z",
+                    "day": "2026-12-15",
+                    "request_id": "example-request-1",
+                    "selection": null,
+                    "code": null,
+                    "evidence_ref": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Duck400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Duck401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Duck403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Duck409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Duck429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Duck500"
+          }
+        },
+        "description": "根据操作编号查询，只有 unknown 可以人工核对。"
+      }
+    },
+    "/api/admin/duck/reconcile-operation": {
+      "post": {
+        "tags": [
+          "admin-duck"
+        ],
+        "summary": "核对未知申请",
+        "operationId": "duckReconcileOperation",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "operation_id": {
+                    "type": "string",
+                    "description": "申请操作编号"
+                  },
+                  "outcome": {
+                    "type": "string",
+                    "enum": [
+                      "succeeded",
+                      "failed",
+                      "unrecoverable"
+                    ],
+                    "description": "核对结论"
+                  },
+                  "address": {
+                    "type": "string",
+                    "description": "生成的完整别名"
+                  },
+                  "evidence_ref": {
+                    "type": "string",
+                    "description": "核对依据，勿含令牌",
+                    "maxLength": 1000
+                  }
+                },
+                "required": [
+                  "operation_id",
+                  "outcome",
+                  "evidence_ref"
+                ]
+              },
+              "example": {
+                "operation_id": "11111111-2222-4333-8444-555555555555",
+                "outcome": "succeeded",
+                "address": "silver-example@duck.com",
+                "evidence_ref": "audit-001"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "operation": {
+                      "$ref": "#/components/schemas/DuckOperation"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "operation"
+                  ]
+                },
+                "example": {
+                  "ok": true,
+                  "operation": {
+                    "duck_address": "owner@duck.com",
+                    "operation_id": "11111111-2222-4333-8444-555555555555",
+                    "address": "silver-example@duck.com",
+                    "status": "succeeded",
+                    "created_at": "2026-12-15T08:00:00.000Z",
+                    "updated_at": "2026-12-15T08:00:00.000Z",
+                    "day": "2026-12-15",
+                    "request_id": "example-request-1",
+                    "selection": null,
+                    "code": null,
+                    "evidence_ref": "audit-001"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Duck400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Duck401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Duck403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Duck409"
+          },
+          "429": {
+            "$ref": "#/components/responses/Duck429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Duck500"
+          }
+        },
+        "description": "先取得核对依据。确认成功必须提供完整别名，确认未发号才释放额度。"
+      }
+    },
     "/api/version": {
       "get": {
         "tags": [
@@ -1639,7 +3151,9 @@
               }
             }
           },
-          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
           "503": {
             "description": "域名池尚未初始化",
             "content": {
@@ -1660,7 +3174,7 @@
           "external-core"
         ],
         "summary": "发放一个完整邮箱地址",
-        "description": "每次生成一个邮箱地址。可通过 `GET /api/domains` 查询可发放域名。生成的地址不会被预留。",
+        "description": "普通邮箱使用 GET /api/domains 列出的域名。单独提交 {\"domain\":\"duck.com\"} 会向 Duck 申请别名，仅限消费或管理员密钥，不支持 pattern 或域名数组。自动选择当天占用最少的可用账号，占用相同时按地址排序。自动模式遇到已明确拒绝的上游限额或令牌失效时，服务端换号，沿用原申请编号。结果未知时停止换号。收到 RESULT_UNKNOWN 时保留操作编号，重试沿用原 Idempotency-Key。同键重试不会再次向 Duck 申请。",
         "security": [
           {
             "BearerAuth": []
@@ -1699,7 +3213,25 @@
                   "customPattern": {
                     "value": {
                       "ok": true,
-                      "mailbox": { "address": "ci-a1b2c3d4e5-037@other.test" }
+                      "mailbox": {
+                        "address": "ci-a1b2c3d4e5-037@other.test"
+                      }
+                    }
+                  },
+                  "duck": {
+                    "value": {
+                      "ok": true,
+                      "mailbox": {
+                        "address": "silver-example@duck.com"
+                      }
+                    }
+                  },
+                  "duckIdempotent": {
+                    "value": {
+                      "ok": true,
+                      "mailbox": {
+                        "address": "silver-example@duck.com"
+                      }
                     }
                   }
                 }
@@ -1717,7 +3249,10 @@
                 "examples": {
                   "invalidPattern": {
                     "summary": "随机模板无效",
-                    "value": { "ok": false, "error": "Invalid pattern" }
+                    "value": {
+                      "ok": false,
+                      "error": "Invalid pattern"
+                    }
                   }
                 }
               }
@@ -1734,9 +3269,12 @@
               }
             }
           },
+          "403": {
+            "description": "无 Duck 发号权限"
+          },
           "409": {
-            "description": "没有可发放的域名，或指定的域名中有不可发放项",
-            "x-docs-action": "用 `GET /api/domains` 核对候选域名。",
+            "description": "普通域名不可发放、Duck 暂无可用账号或幂等请求冲突",
+            "x-docs-action": "普通域名请核对域名池，Duck 请检查账号状态或核对原申请。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1745,7 +3283,22 @@
               }
             }
           },
-          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "429": {
+            "description": "请求限流、上游限流或本地额度耗尽，检查错误码",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Duck 状态保存失败"
+          },
+          "502": {
+            "description": "上游读取失败"
+          },
           "503": {
             "description": "域名池尚未初始化",
             "x-docs-action": "联系服务管理员初始化域名池。",
@@ -1756,6 +3309,9 @@
                 }
               }
             }
+          },
+          "504": {
+            "description": "Duck 写操作结果未知，先核对操作记录"
           }
         },
         "requestBody": {
@@ -1768,9 +3324,14 @@
                 "additionalProperties": false,
                 "properties": {
                   "domain": {
-                    "type": ["string", "array"],
+                    "type": [
+                      "string",
+                      "array"
+                    ],
                     "minItems": 1,
-                    "items": { "type": "string" },
+                    "items": {
+                      "type": "string"
+                    },
                     "description": "省略时从全部可发放域名中随机选一个。支持单个域名或非空候选数组，候选去重后随机选一个。忽略首尾空白及大小写，候选必须可发放且不带 `@`。"
                   },
                   "pattern": {
@@ -1788,24 +3349,63 @@
                 },
                 "domainOnly": {
                   "summary": "指定域名，随机生成前缀",
-                  "value": { "domain": "example.test" }
+                  "value": {
+                    "domain": "example.test"
+                  }
                 },
                 "domainCandidates": {
                   "summary": "从指定域名中随机选择一个",
-                  "value": { "domain": ["example.test", "other.test"] }
+                  "value": {
+                    "domain": [
+                      "example.test",
+                      "other.test"
+                    ]
+                  }
                 },
                 "customPattern": {
                   "summary": "多域名和自定义随机模板",
                   "value": {
-                    "domain": ["example.test", "other.test"],
+                    "domain": [
+                      "example.test",
+                      "other.test"
+                    ],
                     "pattern": "ci-{hex:10}-{digit:3}"
+                  }
+                },
+                "duck": {
+                  "summary": "生成 Duck 别名（消费或管理员密钥）",
+                  "x-request-timeout-seconds": 60,
+                  "value": {
+                    "domain": "duck.com"
+                  }
+                },
+                "duckIdempotent": {
+                  "summary": "生成 Duck 别名（消费或管理员密钥）",
+                  "x-request-headers": { "Idempotency-Key": "KEMAIL_REQUEST_ID" },
+                  "x-request-timeout-seconds": 60,
+                  "value": {
+                    "domain": "duck.com"
                   }
                 }
               }
             }
           }
         },
-        "x-permission": "core"
+        "x-permission": "core",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "仅 Duck 发号。每个新申请使用唯一值，重试时保持原值。",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "example": "example-request-1"
+          }
+        ]
       }
     },
     "/api/messages/next": {
@@ -1814,7 +3414,7 @@
           "external-core"
         ],
         "summary": "获取最新匹配邮件",
-        "description": "按条件获取最新的一封匹配邮件，返回正文及相关信息。至少提供一个筛选条件，多个条件必须同时满足。默认只查询未读邮件，保留邮件及其已读状态。没有匹配时返回 `message: null`。",
+        "description": "按条件获取最新的一封匹配邮件，返回正文及相关信息。至少提供一个筛选条件，多个条件必须同时满足。默认只查询未读邮件，保留邮件及其已读状态。没有匹配时返回 `message: null`。 Duck 发号成功后，使用返回的 mailbox.address 作为 to；address 匹配实际投递邮箱。",
         "security": [
           {
             "BearerAuth": []
@@ -1832,7 +3432,7 @@
                   "address": {
                     "type": "string",
                     "pattern": "\\S",
-                    "description": "精确匹配实际投递地址。使用发号接口时，传入返回的 `mailbox.address`。"
+                    "description": "精确匹配实际投递地址。Duck 别名请使用 to。"
                   },
                   "sender_contains": {
                     "type": "string",
@@ -1916,16 +3516,25 @@
               "examples": {
                 "address_only": {
                   "summary": "按收件地址只读查询",
-                  "value": { "address": "inbox@example.test", "effect": "none" }
+                  "value": {
+                    "address": "inbox@example.test",
+                    "effect": "none"
+                  }
                 },
                 "sender_only": {
                   "summary": "按转发 alias 只读查询",
-                  "value": { "sender_contains": "forwarded-alias@example.test", "effect": "none" }
+                  "value": {
+                    "sender_contains": "forwarded-alias@example.test",
+                    "effect": "none"
+                  }
                 },
                 "delete_after_read": {
                   "summary": "取信并删除匹配邮件（消费或管理员密钥）",
                   "description": "执行后会删除匹配的邮件。",
-                  "value": { "address": "inbox@example.test", "effect": "delete" }
+                  "value": {
+                    "address": "inbox@example.test",
+                    "effect": "delete"
+                  }
                 },
                 "original_addresses": {
                   "summary": "按原始收发件人预览",
@@ -1941,6 +3550,27 @@
                     "from": "hello@example.test",
                     "to": "alias@duck.com",
                     "effect": "none"
+                  }
+                },
+                "duck": {
+                  "summary": "Duck 别名 · 只读",
+                  "value": {
+                    "to": "silver-example@duck.com",
+                    "effect": "none"
+                  }
+                },
+                "duck_mark_read": {
+                  "summary": "Duck 别名 · 取信并标为已读",
+                  "value": {
+                    "to": "silver-example@duck.com",
+                    "effect": "mark_read"
+                  }
+                },
+                "duck_delete": {
+                  "summary": "Duck 别名 · 取信并删除（会删除邮件）",
+                  "value": {
+                    "to": "silver-example@duck.com",
+                    "effect": "delete"
                   }
                 }
               }
@@ -2009,6 +3639,93 @@
                       "ok": true,
                       "message": null
                     }
+                  },
+                  "duck": {
+                    "value": {
+                      "ok": true,
+                      "message": {
+                        "id": 3696,
+                        "recipient": "inbox@example.test",
+                        "sender": "Qwen <qwenlm@service.qwenlm.ai>",
+                        "subject": "qwen.ai active mail.",
+                        "received_at": "2026-04-09T07:37:41.881Z",
+                        "is_read": false,
+                        "preview": "Activate your account ...",
+                        "parse_status": "parsed",
+                        "source_available": true,
+                        "source_truncated": false,
+                        "content": {
+                          "text": "Activate your account ...",
+                          "html": "<html>...</html>",
+                          "source": ""
+                        },
+                        "artifacts": {
+                          "codes": []
+                        },
+                        "headers": [],
+                        "attachments": [],
+                        "original_sender": null,
+                        "original_recipient": "silver-example@duck.com"
+                      }
+                    }
+                  },
+                  "duck_mark_read": {
+                    "value": {
+                      "ok": true,
+                      "message": {
+                        "id": 3696,
+                        "recipient": "inbox@example.test",
+                        "sender": "Qwen <qwenlm@service.qwenlm.ai>",
+                        "subject": "qwen.ai active mail.",
+                        "received_at": "2026-04-09T07:37:41.881Z",
+                        "is_read": true,
+                        "preview": "Activate your account ...",
+                        "parse_status": "parsed",
+                        "source_available": true,
+                        "source_truncated": false,
+                        "content": {
+                          "text": "Activate your account ...",
+                          "html": "<html>...</html>",
+                          "source": ""
+                        },
+                        "artifacts": {
+                          "codes": []
+                        },
+                        "headers": [],
+                        "attachments": [],
+                        "original_sender": null,
+                        "original_recipient": "silver-example@duck.com"
+                      }
+                    }
+                  },
+                  "duck_delete": {
+                    "value": {
+                      "ok": true,
+                      "message": {
+                        "id": 3696,
+                        "recipient": "inbox@example.test",
+                        "sender": "Qwen <qwenlm@service.qwenlm.ai>",
+                        "subject": "qwen.ai active mail.",
+                        "received_at": "2026-04-09T07:37:41.881Z",
+                        "is_read": false,
+                        "preview": "Activate your account ...",
+                        "parse_status": "parsed",
+                        "source_available": true,
+                        "source_truncated": false,
+                        "content": {
+                          "text": "Activate your account ...",
+                          "html": "<html>...</html>",
+                          "source": ""
+                        },
+                        "artifacts": {
+                          "codes": []
+                        },
+                        "headers": [],
+                        "attachments": [],
+                        "original_sender": null,
+                        "original_recipient": "silver-example@duck.com"
+                      }
+                    }
                   }
                 }
               }
@@ -2044,12 +3761,16 @@
               }
             }
           },
-          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
           "503": {
             "description": "邮件表尚未初始化",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/ApiError" }
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
               }
             }
           }
@@ -2218,26 +3939,6 @@
           }
         ],
         "responses": {
-          "401": {
-            "description": "未提供或提供了错误的 API Key",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "当前密钥无法访问后台只读接口",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "200": {
             "description": "查询成功",
             "content": {
@@ -2335,6 +4036,26 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "未提供或提供了错误的 API Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "当前密钥无法访问后台只读接口",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }
@@ -2362,26 +4083,6 @@
           }
         ],
         "responses": {
-          "401": {
-            "description": "未提供或提供了错误的 API Key",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "当前密钥无法访问后台只读接口",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
           "200": {
             "description": "读取成功",
             "content": {
@@ -2401,6 +4102,26 @@
                     "ok",
                     "message"
                   ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未提供或提供了错误的 API Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "当前密钥无法访问后台只读接口",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -2760,14 +4481,14 @@
               }
             }
           },
+          "400": {
+            "description": "标签名称无效"
+          },
           "401": {
             "description": "缺少或无效密钥"
           },
           "403": {
             "description": "权限不足"
-          },
-          "400": {
-            "description": "标签名称无效"
           },
           "404": {
             "description": "标签或收件地址不存在"
@@ -2886,14 +4607,14 @@
               }
             }
           },
+          "400": {
+            "description": "标签名称无效"
+          },
           "401": {
             "description": "缺少或无效密钥"
           },
           "403": {
             "description": "权限不足"
-          },
-          "400": {
-            "description": "标签名称无效"
           },
           "404": {
             "description": "邮件或收件地址不存在"

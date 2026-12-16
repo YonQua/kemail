@@ -169,9 +169,9 @@ CREATE TABLE mail_cleanup_rules (
 
 | Secret | 用途 | 管理台权限 |
 | --- | --- | --- |
-| `READ_API_KEY` | 查询域名、发号、只读取信 | 查看收件箱和统计，不含原始 MIME |
-| `CONSUME_API_KEY` | 可选，允许自动化脚本取信、标记已读或删除 | 无 |
-| `ADMIN_API_KEY` | 全部操作，包括读取已保存的原始 MIME | 可写，含域名池和邮件治理 |
+| `READ_API_KEY` | 查询域名、普通邮箱发号、只读取信 | 查看收件箱和统计，不含原始 MIME |
+| `CONSUME_API_KEY` | 可选，允许普通和 Duck 发号、取信、标记已读或删除 | 无 |
+| `ADMIN_API_KEY` | 全部操作，包括读取已保存的原始 MIME | 可写，含域名池、Duck 邮箱和邮件治理 |
 | `CLOUDFLARE_API_TOKEN` | 从 Cloudflare 同步域名池，不使用同步时可省略 | 不用于登录 |
 
 使用 [Workers Secrets](https://developers.cloudflare.com/workers/configuration/secrets/) 交互式输入密钥值。只执行需要的命令。
@@ -216,7 +216,7 @@ npm run deploy
 | 生成地址 | `POST /api/mailboxes` | 每次返回一个地址，可指定一个或多个候选域名 |
 | 读取邮件 | `POST /api/messages/next` | 默认只查未读邮件，未匹配时返回 `message: null` |
 
-生成地址不会预留邮箱。请求体可留空或传 `{}`，此时从整个可发放域名池随机选一个域名。也可以用 `domain` 指定单个域名或非空候选数组。任一候选不可发放时返回 `409`。
+普通域名生成地址不会预留邮箱。请求体可留空或传 `{}`，此时从整个可发放域名池随机选一个域名。也可以用 `domain` 指定单个域名或非空候选数组。任一候选不可发放时返回 `409`。
 
 ```json
 { "domain": ["example.com", "example.net"] }
@@ -232,7 +232,7 @@ npm run deploy
 
 可能生成 `ci-a1b2c3d4e5-037@example.net`。固定片段可使用小写字母、数字、下划线和连字符。随机段支持 `{hex:n}`（小写十六进制）、`{digit:n}`（数字）和 `{lower:n}`（小写字母），其中 `n` 为 1–64 的整数，不带前导零。展开后最多 64 个字符，随机空间至少为 2⁴⁰。比如 `{digit:13}` 可用，`{digit:12}` 会返回 `400 Invalid pattern`。
 
-取信时直接使用 `mailbox.address`。遇到 `429` 时，按 `Retry-After` 的秒数等待后再试。
+普通邮箱使用 `address` 取信。Duck 别名需单独提交 `{"domain":"duck.com"}` 申请，并把返回的 `mailbox.address` 传给 `to`。遇到限流时检查业务错误码及 `Retry-After`。
 
 收到测试邮件后，向 `POST /api/messages/next` 提交以下 JSON。`effect` 为 `none` 时保留邮件及其已读状态。
 
@@ -397,3 +397,57 @@ npm test
 | [scripts/build-manage-assets.mjs](./scripts/build-manage-assets.mjs) | 整合前端产物，生成文档、指纹资源和响应头 |
 
 修改源文件后运行 `npm run build:manage`。`public/` 只存放生成的公开资源，`.generated/` 中的管理端 OpenAPI 由 Worker 打包并在鉴权后返回。HTML 内容安全策略在 [worker/shared/constants.js](./worker/shared/constants.js) 中统一定义。
+
+### Duck 邮箱
+
+打开「Duck 邮箱」，选择自动或指定账号生成别名。点击别名按收件人查信。「账号管理」可编辑每日额度（默认 30，UTC 日）和校验令牌。需先编辑停用才能移除。「管理别名」可停用和启用单个别名。「账号管理 → 生成日志」仅记录通过 Kemail 生成别名的请求，不涉及账号注册。未收到地址时避免重复提交。详细请求与响应见 `/api-docs` 和管理员文档中心。
+
+发号仅使用个人 Duck 地址和发号令牌。管理员在 Duck 账号列表新增账号，校验令牌后按需启用并设置每日上限。消费或管理员密钥可向 `POST /api/mailboxes` 提交 `{"domain":"duck.com"}`，再用返回地址作为 `POST /api/messages/next` 的 `to` 参数。
+
+使用 `Idempotency-Key` 发号时，每笔新申请使用新键。同一申请重试沿用原键。收到 `RESULT_UNKNOWN` 时，保留操作编号并在生成日志核实。未知结果占用申请当天额度，确认未生成后释放。自动发号优先选当天占用最少的可用账号，配额按 UTC 日计算。
+
+发布前运行 `npm test` 和 `npm run build:manage`。在隔离环境使用专用账号复验真实发号、多别名投递、收件箱刷新以及邮件消费。
+
+首次启用 Duck 时，在目标 D1 执行下方 SQL，并配置 Worker Secret `DUCK_ENCRYPTION_KEY`（32 字节随机值的十六进制编码），并核对目标环境和生成资源。已安装旧版 Duck 的环境也需复核并补齐跨账号历史、待核对和账号统计索引，脚本使用 `IF NOT EXISTS`，可重复执行。部署命令只负责构建与部署。先在隔离环境验证发号及真实投递。
+
+已有 Duck 库需在部署新版 Worker 前执行一次 `ALTER TABLE duck_issue_accounts ADD COLUMN rate_limited_until TEXT;`。先用 `PRAGMA table_info(duck_issue_accounts);` 检查，已有该列时跳过。
+
+自动发号遇到 Duck 明确拒绝时由服务端改选账号，沿用原申请编号，每笔最多尝试 8 个账号，自预占起有 40 秒可发送并等待上游结果。明确达到 Duck 上限的账号暂停到下一个 UTC 日，普通上游 429 暂停 60 秒。指定账号时只使用该账号。结果不明时停止换号。Duck 发号客户端建议等待 60 秒，传输失败后沿用原幂等键。显示的 Kemail 剩余额度仍按本地成功和预占计算。
+
+<details>
+<summary>Duck D1 建表与索引 SQL</summary>
+
+```sql
+CREATE TABLE IF NOT EXISTS duck_issue_accounts (
+  address TEXT PRIMARY KEY,
+  credential TEXT,
+  token_status TEXT NOT NULL CHECK (token_status IN ('missing','unchecked','valid','invalid')),
+  checked_at TEXT,
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
+  daily_limit INTEGER NOT NULL DEFAULT 30 CHECK (daily_limit >= 0),
+  revision INTEGER NOT NULL DEFAULT 1,
+  removed_at TEXT,
+  rate_limited_until TEXT
+);
+
+CREATE TABLE IF NOT EXISTS duck_issuances (
+  id TEXT PRIMARY KEY,
+  owner TEXT NOT NULL REFERENCES duck_issue_accounts(address),
+  selection TEXT,
+  request_id TEXT UNIQUE,
+  day TEXT,
+  status TEXT NOT NULL CHECK (status IN ('pending','succeeded','failed','unknown','unrecoverable','imported')),
+  address TEXT UNIQUE,
+  code TEXT,
+  evidence_ref TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS duck_issuances_quota ON duck_issuances(owner,day,status);
+CREATE INDEX IF NOT EXISTS duck_issuances_history ON duck_issuances(owner,created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS duck_issuances_recent ON duck_issuances(created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS duck_issuances_review ON duck_issuances(created_at DESC,id DESC) WHERE status IN ('pending','unknown');
+CREATE INDEX IF NOT EXISTS duck_issuances_owner_status ON duck_issuances(owner,status);
+```
+
+</details>

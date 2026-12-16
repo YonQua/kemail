@@ -97,7 +97,9 @@ function wrapD1(db) {
         return {
           async first() { return statement.get(...params) ?? null },
           async all() { return { results: statement.all(...params) } },
-          async run() { return { meta: { changes: statement.run(...params).changes } } },
+          async run() {
+            return { meta: { changes: statement.run(...params).changes } }
+          },
         }
       }
       return { bind: (...params) => execute(params), ...execute([]) }

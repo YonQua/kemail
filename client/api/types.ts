@@ -1,4 +1,4 @@
-export type TabId = 'inbox' | 'dashboard' | 'domains' | 'governance' | 'docs'
+export type TabId = 'inbox' | 'dashboard' | 'domains' | 'governance' | 'duck' | 'docs'
 
 export interface TagRecord {
   id: number

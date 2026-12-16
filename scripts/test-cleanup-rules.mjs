@@ -4,22 +4,25 @@ import { test } from 'node:test'
 import { updateMessageReadState } from '../worker/messages/store.js'
 import { executeCleanupRule } from '../worker/governance/executor.js'
 
-function sqliteEnv(db, beforeRun = () => {}) {
-  return { DB: { prepare(sql) {
-    const execute = (params) => {
-      assert.ok(params.length <= 100, `D1 parameter limit exceeded: ${params.length}`)
-      const statement = db.prepare(sql)
-      return {
-        async first() { return statement.get(...params) },
-        async all() { return { results: statement.all(...params) } },
-        async run() {
-          beforeRun(sql)
-          return { meta: { changes: statement.run(...params).changes } }
-        },
+function sqliteEnv(db, beforeRun) {
+  const DB = {
+    prepare(sql) {
+      const execute = (params) => {
+        assert.ok(params.length <= 100, `D1 parameter limit exceeded: ${params.length}`)
+        const statement = db.prepare(sql)
+        return {
+          async first() { return statement.get(...params) ?? null },
+          async all() { return { results: statement.all(...params) } },
+          async run() {
+            beforeRun?.(sql)
+            return { meta: { changes: statement.run(...params).changes } }
+          },
+        }
       }
-    }
-    return { bind: (...params) => execute(params), ...execute([]) }
-  } } }
+      return { bind: (...params) => execute(params), ...execute([]) }
+    },
+  }
+  return { DB }
 }
 
 for (const matchCount of [0, 100, 101, 200, 251]) {
@@ -102,11 +105,13 @@ test('updateMessageReadState accepts 100 IDs within D1 limits', async () => {
   try {
     db.exec('CREATE TABLE emails (id INTEGER PRIMARY KEY, is_read INTEGER DEFAULT 0)')
     const ids = Array.from({ length: 100 }, (_, i) => i + 1)
-    ids.forEach(id => db.prepare('INSERT INTO emails (id) VALUES (?)').run(id))
+    const insert = db.prepare('INSERT INTO emails (id) VALUES (?)')
+    for (const id of ids) insert.run(id)
     const env = sqliteEnv(db)
+    const readTotal = db.prepare('SELECT SUM(is_read) AS total FROM emails')
     for (const value of [true, false]) {
       assert.equal((await updateMessageReadState(env, ids, value)).meta.changes, 100)
-      assert.equal(db.prepare(`SELECT SUM(is_read) AS total FROM emails`).get().total, value ? 100 : 0)
+      assert.equal(readTotal.get().total, value ? 100 : 0)
     }
   } finally { db.close() }
 })

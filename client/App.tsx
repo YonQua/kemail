@@ -1,3 +1,4 @@
+import { useDuckIssue } from './features/duck/useDuckIssue'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Mail, RefreshCw } from 'lucide-react'
 import {
@@ -23,13 +24,14 @@ const DomainsPage = lazy(() =>
 const GovernancePage = lazy(() =>
   import('./features/governance/GovernancePage').then((m) => ({ default: m.GovernancePage }))
 )
+const DuckPage = lazy(() => import('./features/duck/DuckPage').then(m => ({ default: m.DuckPage })))
 const DocsPage = lazy(() =>
   import('./features/docs/DocsPage').then((m) => ({ default: m.DocsPage }))
 )
 
 const THEME_STORAGE_KEY = 'kemail.console.theme'
 const TAB_STORAGE_KEY = 'kemail.console.tab'
-const VALID_TABS = new Set<TabId>(['inbox', 'dashboard', 'domains', 'governance', 'docs'])
+const VALID_TABS = new Set<TabId>(['inbox', 'dashboard', 'domains', 'governance', 'duck', 'docs'])
 
 function getInitialTheme(): 'light' | 'dark' {
   try {
@@ -63,7 +65,8 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabId>(getInitialTab)
   const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme)
   const [notices, setNotices] = useState<Notice[]>([])
-  const [pushStatus, setPushStatus] = useState<PushStatus>('disconnected')
+  const [inboxPushStatus, setInboxPushStatus] = useState<PushStatus>('disconnected')
+  const [duckPushStatus, setDuckPushStatus] = useState<PushStatus>('disconnected')
   const [inboxRefreshNonce, setInboxRefreshNonce] = useState(0)
   const [statsDirtyVersion, setStatsDirtyVersion] = useState(0)
   const [presetFilters, setPresetFilters] = useState<Partial<MailQuery> | null>(null)
@@ -98,6 +101,13 @@ export function App() {
     }, 5000)
   }, [])
 
+  const duckIssuance = useDuckIssue(session?.token, notify)
+  const { reset: resetDuckIssuance } = duckIssuance
+  const clearSessionStorage = useCallback(() => {
+    clearStoredAuthToken()
+    resetDuckIssuance()
+  }, [resetDuckIssuance])
+
   const performLogin = useCallback(
     async (rawKey: string, options: { restore?: boolean } = {}) => {
       const trimmed = rawKey.trim()
@@ -112,7 +122,7 @@ export function App() {
         const data = await listMessages(trimmed, '/api/admin/messages?limit=50&sort=desc')
         if (gen !== authGenRef.current) return
         if (!data.permissions?.admin) {
-          setActiveTab((prev) => (prev === 'domains' || prev === 'governance' ? 'inbox' : prev))
+          setActiveTab((prev) => (prev === 'domains' || prev === 'governance' || prev === 'duck' ? 'inbox' : prev))
         }
         setSession({ token: trimmed, initialPage: data })
         if (!options.restore) {
@@ -121,7 +131,7 @@ export function App() {
       } catch (error) {
         if (gen !== authGenRef.current) return
         const rejected = isCredentialRejectedError(error)
-        if (rejected) clearStoredAuthToken()
+        if (rejected) clearSessionStorage()
         if (options.restore) {
           setAuthError(
             rejected ? '已保存的密钥已失效，请重新输入' : '自动登录失败，请检查网络后重试'
@@ -137,7 +147,7 @@ export function App() {
         if (gen === authGenRef.current) setAuthPhase('idle')
       }
     },
-    []
+    [clearSessionStorage]
   )
 
   useEffect(() => {
@@ -145,16 +155,18 @@ export function App() {
     if (saved) {
       void performLogin(saved, { restore: true })
     } else {
+      resetDuckIssuance()
       setAuthPhase('idle')
     }
-  }, [performLogin])
+  }, [performLogin, resetDuckIssuance])
 
   const handleLogout = () => {
     authGenRef.current += 1
-    clearStoredAuthToken()
+    clearSessionStorage()
     setSession(null)
     setActiveTab('inbox')
-    setPushStatus('disconnected')
+    setInboxPushStatus('disconnected')
+    setDuckPushStatus('disconnected')
     setNotices([])
     setAuthError('')
   }
@@ -186,15 +198,19 @@ export function App() {
 
   const { token, initialPage } = session
   const canAdmin = Boolean(initialPage.permissions?.admin)
+  const openInboxForAddress = (address: string) => {
+    setPresetFilters({ to: address })
+    setActiveTab('inbox')
+  }
   return (
     <AppShell
       activeTab={activeTab}
       canAdmin={canAdmin}
-      pushStatus={pushStatus}
+      pushStatus={activeTab === 'duck' ? duckPushStatus : activeTab === 'inbox' ? inboxPushStatus : 'disconnected'}
       theme={theme}
       notices={notices}
       onSelectTab={(tab) => {
-        if ((tab === 'domains' || tab === 'governance') && !canAdmin) return
+        if ((tab === 'domains' || tab === 'governance' || tab === 'duck') && !canAdmin) return
         setActiveTab(tab)
       }}
       onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
@@ -216,7 +232,7 @@ export function App() {
           initialPage={initialPage}
           presetFilters={presetFilters}
           onPresetConsumed={() => setPresetFilters(null)}
-          onPushStatusChange={setPushStatus}
+          onPushStatusChange={setInboxPushStatus}
           onStatsDirty={() => setStatsDirtyVersion((n) => n + 1)}
           onNotify={notify}
         />
@@ -237,10 +253,7 @@ export function App() {
           {activeTab === 'domains' && canAdmin && (
             <DomainsPage
               token={token}
-              onOpenInboxForAddress={(address) => {
-                setPresetFilters({ to: address })
-                setActiveTab('inbox')
-              }}
+              onOpenInboxForAddress={openInboxForAddress}
               onNotify={notify}
             />
           )}
@@ -254,6 +267,11 @@ export function App() {
               }}
               onNotify={notify}
             />
+          )}
+
+          {activeTab === 'duck' && canAdmin && (
+            <DuckPage token={token} issuance={duckIssuance} onOpenInboxForAddress={openInboxForAddress}
+              onNotify={notify} dirtyVersion={statsDirtyVersion} onPushStatusChange={setDuckPushStatus} />
           )}
 
           {activeTab === 'docs' && (
