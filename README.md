@@ -305,6 +305,17 @@ npm run deploy
 
 升级前先备份数据并核对现有表结构。**不要在已有实例上重跑首次安装 SQL。**
 
+发布前，在实际绑定的 D1 上核对邮件索引和 Duck 字段。Duck 功能启用后才需要核对该字段。
+
+```sql
+SELECT name, sql FROM sqlite_schema
+WHERE type = 'index' AND tbl_name = 'emails'
+  AND name IN ('idx_received_at', 'idx_recipient_received_at');
+PRAGMA table_info(duck_issue_accounts);
+```
+
+邮件索引缺失时按下方 SQL 补齐。Duck 账号表缺少 `rate_limited_until` 时，按 [Duck 邮箱升级说明](#duck-邮箱) 补列。构建及部署预检不会替目标库执行这些 SQL。
+
 - 仅当 `mail_daily_metrics` 缺少 `deleted_total` 时，执行 `ALTER TABLE mail_daily_metrics ADD COLUMN deleted_total INTEGER NOT NULL DEFAULT 0;`。缺少索引或治理表时，按下方说明补齐。
 - 首次启用**实时推送**时，将模板中的 `INBOX_PUSH` 绑定和 `inbox-push-v1` 迁移追加到现有配置，保留历史迁移及三个管理入口的 `run_worker_first` 设置。推送本身无需修改邮件表。
 - 定时邮件清理需要先初始化治理表。治理设置表或清理规则表缺失时，定时任务会记录迁移提示并跳过邮件清理。
@@ -316,6 +327,7 @@ npm run deploy
 先确认 `emails` 已有 `original_sender` 和 `original_recipient` 列。以下脚本只补充列出的索引、治理表和默认设置，无法给已存在的表补齐缺失列。
 
 ```sql
+CREATE INDEX IF NOT EXISTS idx_received_at ON emails (received_at);
 CREATE INDEX IF NOT EXISTS idx_recipient_received_at
 ON emails (recipient, received_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_original_sender_received_at

@@ -7,13 +7,13 @@ import { IssueResult } from '../../components/IssueResult'
 interface Props {
   issuance: DuckIssueSession
   accounts: AccountUsage[]
-  loading: boolean
+  accountStatus: 'loading' | 'unavailable' | 'ready'
   manage: () => void
   onOpenInboxForAddress: (address: string) => void
   onNotify: (message: string, tone?: 'success' | 'error') => void
 }
 
-export function DuckQuickIssue({ issuance, accounts, loading, manage, onOpenInboxForAddress, onNotify }: Props) {
+export function DuckQuickIssue({ issuance, accounts, accountStatus, manage, onOpenInboxForAddress, onNotify }: Props) {
   const { attempt, busy, issued, issue } = issuance
   const [selection, setOwner] = useState(attempt?.owner ?? '')
   const owner = attempt?.owner ?? selection
@@ -40,7 +40,7 @@ export function DuckQuickIssue({ issuance, accounts, loading, manage, onOpenInbo
       <div>
         <h3 className="card-title">生成 Duck 别名</h3>
         <div className="duck-muted tabular" role="status">
-          {loading && !accounts.length ? '正在加载账号…' : eligible
+          {accountStatus === 'loading' ? '正在加载账号…' : accountStatus === 'unavailable' ? '暂时无法读取账号列表' : eligible
             ? `${owner ? '指定账号' : available.length + ' 个可用账号'} · Kemail 今日剩余 ${remaining} / ${limit} 次（UTC）`
             : <>{unavailable}
               <button className="btn btn-sm btn-ghost" onClick={manage}>管理账号</button></>}

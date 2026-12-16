@@ -1,3 +1,4 @@
+import { ApiError } from '../../api/client'
 import type { DuckIssueSession } from './useDuckIssue'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AtSign, Plus, RefreshCw } from 'lucide-react'
@@ -33,6 +34,7 @@ export function DuckPage({ token, issuance, dirtyVersion, onPushStatusChange, on
   const [owner, setOwner] = useState('')
   const [accountsLoaded, setAccountsLoaded] = useState(false)
   const [loading, setLoading] = useState(true)
+  const accountStatus = accountsLoaded ? 'ready' : loading ? 'loading' : 'unavailable'
   const [error, setError] = useState('')
   const [editor, setEditor] = useState<AccountUsage | null>()
   const [operation, setOperation] = useState('')
@@ -48,7 +50,9 @@ export function DuckPage({ token, issuance, dirtyVersion, onPushStatusChange, on
       setAccountsLoaded(true)
       setError('')
     } catch (e) {
-      if (request === generation.current) setError(duckError(e))
+      if (request === generation.current) {
+        setError(e instanceof ApiError && e.code === 'PERSISTENCE_FAILED' ? '请重试' : duckError(e))
+      }
     } finally {
       if (request === generation.current) setLoading(false)
     }
@@ -103,7 +107,7 @@ export function DuckPage({ token, issuance, dirtyVersion, onPushStatusChange, on
         </div>
       </header>
       {error && <div role="alert">账号列表刷新失败 · {error}</div>}
-      <DuckQuickIssue issuance={issuance} accounts={accounts} loading={loading} manage={() => show('accounts')}
+      <DuckQuickIssue issuance={issuance} accounts={accounts} accountStatus={accountStatus} manage={() => show('accounts')}
         onOpenInboxForAddress={onOpenInboxForAddress} onNotify={onNotify} />
       <div className="domains-toolbar">
         <div className="segmented" role="group" aria-label="Duck 邮箱视图">
@@ -116,7 +120,7 @@ export function DuckPage({ token, issuance, dirtyVersion, onPushStatusChange, on
         {(view === 'log' || view === 'review') &&
           <button className="btn btn-ghost btn-sm" onClick={() => show('accounts')}>返回账号列表</button>}
       </div>
-      {view === 'accounts' ? loading && !accounts.length ? <PageSkeleton /> :
+      {view === 'accounts' ? accountStatus !== 'ready' ? (accountStatus === 'loading' ? <PageSkeleton /> : null) :
         <DuckAccountList accounts={accounts} api={api} edit={setEditor} inbox={onOpenInboxForAddress}
           aliases={address => show('aliases', address)} unresolved={address => show('review', address)} refresh={refresh} notify={onNotify} />
         : <History key={view} api={api} accounts={accounts} view={view} version={version}
