@@ -73,7 +73,7 @@ export function DashboardPage({
       }
       onNotify(
         isMig
-          ? '报表统计尚未迁移，请按 README 核对 D1 初始化或升级步骤'
+          ? '报表统计尚未迁移，请对照 schema.sql 核对 D1 表结构'
           : '统计数据加载失败',
         'error'
       )
@@ -113,7 +113,7 @@ export function DashboardPage({
             <h2>数据报表</h2>
             <p>
               {migrationRequired
-                ? '数据看板统计表尚未初始化，请按 README 核对 D1 初始化或升级步骤'
+                ? '数据看板统计表尚未初始化，请对照 schema.sql 核对 D1 表结构'
                 : summary?.end
                   ? `统计时间：${formatDateFull(summary.end)} · 按 ${summary.dayBucketTimezone || 'UTC'} 日聚合${summary.historyStartDay ? `（自 ${summary.historyStartDay} 起）` : ''}`
                   : '收件、清理与来源趋势概览'}

@@ -105,7 +105,7 @@ export function GovernancePage({ cache, token, onInboxChanged, onNotify }: Gover
           String((error as Error)?.message || '').includes('Governance tables missing')
         setMigrationRequired(isMig)
         onNotify(
-          isMig ? '邮件治理表尚未迁移，请按 README 核对 D1 初始化或升级步骤' : '治理数据加载失败',
+          isMig ? '邮件治理表尚未迁移，请对照 schema.sql 核对 D1 表结构' : '治理数据加载失败',
           'error'
         )
       } finally {
@@ -375,7 +375,7 @@ export function GovernancePage({ cache, token, onInboxChanged, onNotify }: Gover
         {migrationRequired ? (
           <div className="card">
             <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
-              邮件治理相关表尚未初始化，请按 README 核对 D1 初始化或升级步骤
+              邮件治理相关表尚未初始化，请对照 schema.sql 核对 D1 表结构
             </p>
           </div>
         ) : !savedSettings ? (

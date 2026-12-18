@@ -2,7 +2,7 @@
 
 基于 Cloudflare Workers 的自托管临时邮箱。你可以用自己的域名生成收件地址，在管理台阅读邮件、提取验证码，也可以通过 API 自动取信、标记已读或删除邮件。
 
-[首次部署](#首次部署) · [接口使用](#接口使用) · [管理与运维](#管理与运维) · [已有实例升级](#已有实例升级) · [本地开发](#本地开发) · [MIT 许可证](./LICENSE)
+[首次部署](#首次部署) · [接口使用](#接口使用) · [管理与运维](#管理与运维) · [本地开发](#本地开发) · [MIT 许可证](./LICENSE)
 
 | 想做什么 | 部署后打开 |
 | --- | --- |
@@ -17,7 +17,7 @@
 
 准备一个已接入 Cloudflare 的域名、一个空的 D1 数据库和一个 KV 命名空间。本地推荐使用 Node.js 24 和 npm。项目已包含 Wrangler。
 
-已有实例请直接看[升级说明](#已有实例升级)，避免覆盖本地配置或重复建表。
+已有实例请先备份并对照 [schema.sql](./schema.sql) 核对实际结构，禁止在已有库重跑初始化。
 
 ### 1. 安装依赖并配置 Worker
 
@@ -50,7 +50,7 @@ cp -n wrangler.demo.toml wrangler.toml
 npx wrangler d1 execute DB --remote --file=./schema.sql
 ```
 
-也可以在 D1 控制台执行同一文件。初始化后有 14 张业务表、15 个显式索引和 2 个视图，包含 Duck 和 Resend 所需结构。新装无需再执行历史迁移。已有数据或初始化中断时，先按[已有实例升级](#已有实例升级)核对结构，避免重复建表。
+也可以在 D1 控制台执行同一文件。初始化后有 14 张业务表、15 个显式索引和 2 个视图，包含 Duck 和 Resend 所需结构。
 
 ### 3. 配置密钥
 
@@ -206,7 +206,7 @@ npm run deploy
 
 发布前依次运行 `npm run build:manage` 和 `npm test`。在隔离环境使用专用账号复验真实发号、多别名投递、收件箱刷新以及邮件消费。
 
-启用前配置 `DUCK_ENCRYPTION_KEY`。旧库请先核对[升级说明](#已有实例升级)。
+启用前配置 `DUCK_ENCRYPTION_KEY`。
 
 自动发号遇到 Duck 明确拒绝时由服务端改选账号，沿用原申请编号，每笔最多尝试 8 个账号，自预占起有 40 秒可发送并等待上游结果。明确达到 Duck 上限的账号暂停到下一个 UTC 日，普通上游 429 暂停 60 秒。指定账号时只使用该账号。结果不明时停止换号。Duck 发号客户端建议等待 60 秒，传输失败后沿用原幂等键。显示的 Kemail 剩余额度仍按本地成功和预占计算。
 
@@ -214,7 +214,7 @@ npm run deploy
 
 在已有域名池的 D1 数据库上启用发信时，为 Worker 单独配置 Secret `RESEND_ENCRYPTION_KEY`（32 字节随机数，编码为 64 个十六进制字符）。妥善备份该密钥，更换或丢失后需要重新录入各账号的 API Key。
 
-首次同步会自动启用已验证且归属明确的池内域名。旧库请先核对[升级说明](#已有实例升级)。
+首次同步会自动启用已验证且归属明确的池内域名。
 
 在「邮箱管理 → 发信设置」保存账号和有域名读取权限的 Key，编辑留空保留原 Key。打开页面、刷新及每小时任务会同步已启用账号。验证中的域名在页面内每 10 秒跟踪一次，最多 12 次。只有账号启用、域名池 active、Resend 已验证并允许发信、未暂停的绑定才能发送。重复登记保留原归属，无归属时先在 Resend 消除冲突。短暂故障保留上次结果并暂停新增绑定，明确拒绝访问时停用账号。单域名暂停跨刷新保留。移除账号只清理本地凭证与绑定，不删除远端域名。
 
@@ -222,7 +222,7 @@ npm run deploy
 
 ### 写邮件与已发送
 
-完成发信设置后使用。管理员共用已发送记录。编辑器支持加粗、斜体、下划线、列表、引用和网页链接，粘贴时只保留文字。编辑内容只保留在当前页面，切换页面后可从顶部邮件标签继续编辑，关闭或刷新后无法恢复。点击发送时，控制台使用 `POST /api/admin/outbound`（`action=deliver`、`revision=0`）一次提交邮件。校验通过后才在 D1 记录发送尝试和正文。旧版草稿数据与 API 保留兼容，控制台不再创建或展示草稿。
+完成发信设置后使用。管理员共用已发送记录。编辑器支持加粗、斜体、下划线、列表、引用和网页链接，粘贴时只保留文字。编辑内容只保留在当前页面，切换页面后可从顶部邮件标签继续编辑，关闭或刷新后无法恢复。点击发送时，控制台使用 `POST /api/admin/outbound`（`action=deliver`）一次提交邮件。校验通过后才在 D1 记录发送尝试和正文。
 
 只有明确操作「发送」按钮才会投递。在输入框按回车不会发信。选择已启用账号绑定的域名，填写发件地址、一个收件人、主题和正文。仅当原收件地址所属域名已启用发信时显示回复，回复锁定原收件地址并优先使用原信的 Reply-To，转发仅包含文本，不附带附件。Duck 别名不能作为自有发信域名，转发时需自行填写发件地址。
 
@@ -230,36 +230,7 @@ npm run deploy
 
 在「已发送」中可按主题、发件人和收件人搜索，按历史发件域名、投递状态及本地日期范围筛选。默认按记录时间倒序，每次加载 30 封。桌面端在右侧阅读，手机端点击邮件后查看。打开待投递邮件时仅查询当前邮件的状态。列表和详情显示最新已知状态，已送达表示对方服务器已接收。总设置中的列表密度、摘要行数和纯文本偏好同时作用于收件箱与已发送。
 
-管理员使用 `GET /api/admin/outbound?folder=sent` 查询发送记录。可传 `q`、`from`、`to`、`domain`、`status`（pending、delivered、failed、unknown）、`sort`（asc、desc）、`start`（含）、`end`（不含）和 `limit`（1 至 100）。时间使用 ISO 8601。继续加载时沿用原筛选条件并将 `next_cursor` 作为 `cursor` 传入，与旧版 `offset` 二选一。附加 `view=domains` 可单独查询历史发件域名。
-
-## 已有实例升级
-
-升级前先备份数据并核对现有表结构。**不要在已有实例上重跑首次安装 SQL。**
-
-### 邮件与治理升级
-
-在实际绑定的 D1 上检查现有结构。构建和部署不会代为执行 SQL。
-
-```sql
-SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%';
-PRAGMA table_xinfo(emails);
-PRAGMA table_info(mail_daily_metrics);
-PRAGMA table_info(duck_issue_accounts);
-```
-
-- 对照 [schema.sql](./schema.sql) 按依赖顺序补建缺失的表和索引。已有表缺列时只补缺失列，不重建表。邮件地址索引依赖 `original_sender`、`original_recipient` 和两个虚拟列。先按文件中的列定义使用 `ALTER TABLE emails ADD COLUMN` 添加 `recipient_key`，再添加 `recipient_domain`。
-- 仅当统计表缺少删除计数时执行 `ALTER TABLE mail_daily_metrics ADD COLUMN deleted_total INTEGER NOT NULL DEFAULT 0;`。
-- 邮件清理依赖 `mail_governance_settings` 和 `mail_cleanup_rules`。首次读取时自动创建默认设置，已有设置保留。
-- 首次启用实时推送时，将模板中的 `INBOX_PUSH` 绑定和 `inbox-push-v1` 迁移追加到现有配置，保留历史迁移及三个管理入口的 `run_worker_first` 设置。
-- 管理端使用 `/api/admin/messages` 及其子路由，分页信息从 `page_info` 读取。
-
-### Duck 与发信升级
-
-- 旧库缺少 Duck 表或索引时，从 [schema.sql](./schema.sql) 仅执行缺失对象的定义。已有账号表缺少限流字段时，执行一次 `ALTER TABLE duck_issue_accounts ADD COLUMN rate_limited_until TEXT;`。
-- 已有 `managed_domains`、尚无发信表时，从 [001](migrations/001_resend.sql) 开始。已有账号与绑定表但缺少发件表时用 [002](migrations/002_outbound.sql) 创建发件表。发件表缺少 `html_body` 时执行 [003](migrations/003_html.sql)。
-- 通过 `PRAGMA table_info(resend_accounts);` 核对快照字段。仅在完成 003 且尚未增加快照、暂停字段、同步锁和视图时执行 [004](migrations/004_resend_domain_sync.sql)。部分完成的库请先逐项对照完整结构，只补缺失项。
-- 用 `SELECT sql FROM sqlite_schema WHERE name='resend_sendable';` 核对视图。使用 `JOIN managed_domains` 的旧版执行 [005](migrations/005_resend_sendable.sql)，已有 `EXISTS` 版本直接跳过。缺少视图时从完整结构按依赖顺序补建。
-- 按编号依次执行尚未完成的步骤，每份仅一次。示例命令为 `npx wrangler d1 execute DB --remote --file=./migrations/005_resend_sendable.sql`。Wrangler 配置中的 `[[migrations]]` 仅用于 Durable Object。
+管理员使用 `GET /api/admin/outbound` 查询发送记录。可传 `q`、`from`、`to`、`domain`、`status`（pending、delivered、failed、unknown）、`sort`（asc、desc）、`start`（含）、`end`（不含）和 `limit`（1 至 100）。时间使用 ISO 8601。继续加载时沿用原筛选条件并将 `next_cursor` 作为 `cursor` 传入。单独传入 `view=domains` 查询历史发件域名，单独传入 `id`（小写 UUID）查询详情。参数不可重复。
 
 ## 本地开发
 

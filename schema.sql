@@ -1,4 +1,4 @@
--- Empty D1 databases only. For existing installations see README.md.
+-- Empty D1 databases only.
 CREATE TABLE emails (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   recipient TEXT NOT NULL,
@@ -164,13 +164,12 @@ CREATE INDEX idx_resend_account ON resend_bindings(account_id);
 
 CREATE TABLE outbound_messages (
   id TEXT PRIMARY KEY NOT NULL,
-  revision INTEGER NOT NULL,
   sender TEXT NOT NULL,
   recipient TEXT NOT NULL,
   subject TEXT NOT NULL,
   body TEXT NOT NULL,
   reply_id TEXT,
-  status TEXT NOT NULL DEFAULT 'draft',
+  status TEXT NOT NULL,
   account_id TEXT,
   provider_id TEXT,
   failure TEXT,
@@ -178,8 +177,8 @@ CREATE TABLE outbound_messages (
   html_body TEXT
 );
 
-CREATE INDEX idx_outbound_folder
-  ON outbound_messages((status = 'draft'), updated_at DESC, id DESC);
+CREATE INDEX idx_outbound_time
+  ON outbound_messages(updated_at DESC, id DESC);
 
 CREATE TABLE resend_sync_lock (
   id INTEGER PRIMARY KEY CHECK (id = 1),

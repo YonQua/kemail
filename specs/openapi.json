@@ -1145,7 +1145,7 @@
         "tags": [
           "admin-resend"
         ],
-        "summary": "查询已发送、草稿箱或单封邮件",
+        "summary": "查询发信记录或单封邮件",
         "operationId": "outboundGet",
         "x-permission": "admin",
         "x-scope": "admin",
@@ -1156,7 +1156,7 @@
         ],
         "responses": {
           "200": {
-            "description": "列表返回 messages（含 preview）、more、next_cursor。view=domains 返回 domains。id 查询返回 message。"
+            "description": "id 和 view 各自单独使用。列表参数不可重复。列表返回 messages（含 preview）、more、next_cursor。view=domains 返回 domains。id 查询返回 message。"
           },
           "400": {
             "description": "请求参数无效"
@@ -1176,26 +1176,8 @@
             "in": "query",
             "name": "id",
             "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "folder",
-            "schema": {
               "type": "string",
-              "enum": [
-                "sent",
-                "drafts"
-              ]
-            }
-          },
-          {
-            "in": "query",
-            "name": "offset",
-            "schema": {
-              "type": "integer",
-              "minimum": 0
+              "format": "uuid"
             }
           },
           {
@@ -1295,90 +1277,11 @@
           }
         ]
       },
-      "put": {
-        "tags": [
-          "admin-resend"
-        ],
-        "summary": "保存草稿，新增时传入版本 0，成功后返回版本 1",
-        "operationId": "outboundPut",
-        "x-permission": "admin",
-        "x-scope": "admin",
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "操作完成，发送时请检查 status 和 failure"
-          },
-          "400": {
-            "description": "请求参数无效"
-          },
-          "409": {
-            "description": "版本冲突或发信账号不可用"
-          },
-          "500": {
-            "description": "数据操作失败"
-          },
-          "503": {
-            "description": "数据库结构未就绪"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "revision": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  "sender": {
-                    "type": "string"
-                  },
-                  "recipient": {
-                    "type": "string"
-                  },
-                  "subject": {
-                    "type": "string"
-                  },
-                  "body": {
-                    "type": "string"
-                  },
-                  "html_body": {
-                    "type": ["string", "null"],
-                    "maxLength": 400000,
-                    "description": "可选的受限富文本正文，body 仍提供纯文本版本"
-                  },
-                  "reply_id": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "id",
-                  "revision",
-                  "sender",
-                  "recipient",
-                  "subject",
-                  "body"
-                ]
-              }
-            }
-          }
-        }
-      },
       "post": {
         "tags": [
           "admin-resend"
         ],
-        "summary": "直接发送邮件、发送旧草稿或查询投递状态",
+        "summary": "直接发送邮件或查询投递状态",
         "operationId": "outboundPost",
         "x-permission": "admin",
         "x-scope": "admin",
@@ -1395,7 +1298,7 @@
             "description": "请求参数无效"
           },
           "409": {
-            "description": "版本冲突或发信账号不可用"
+            "description": "发送记录已存在、发信配置已变更或账号不可用"
           },
           "500": {
             "description": "数据操作失败"
@@ -1418,10 +1321,6 @@
                     "type": "string",
                     "format": "uuid"
                   },
-                  "revision": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
                   "sender": {
                     "type": "string"
                   },
@@ -1435,7 +1334,10 @@
                     "type": "string"
                   },
                   "html_body": {
-                    "type": ["string", "null"],
+                    "type": [
+                      "string",
+                      "null"
+                    ],
                     "maxLength": 400000,
                     "description": "可选的受限富文本正文，body 仍提供纯文本版本"
                   },
@@ -1446,77 +1348,39 @@
                     "type": "string",
                     "enum": [
                       "deliver",
-                      "send",
                       "status"
                     ]
                   }
                 },
                 "oneOf": [
                   {
-                    "properties": { "action": { "enum": ["deliver"] }, "revision": { "enum": [0] } },
-                    "required": ["sender", "recipient", "subject", "body"]
+                    "properties": {
+                      "action": {
+                        "enum": [
+                          "deliver"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "sender",
+                      "recipient",
+                      "subject",
+                      "body"
+                    ]
                   },
-                  { "properties": { "action": { "enum": ["send", "status"] } } }
+                  {
+                    "properties": {
+                      "action": {
+                        "enum": [
+                          "status"
+                        ]
+                      }
+                    }
+                  }
                 ],
                 "required": [
                   "id",
-                  "revision",
                   "action"
-                ]
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "admin-resend"
-        ],
-        "summary": "删除指定版本的草稿",
-        "operationId": "outboundDelete",
-        "x-permission": "admin",
-        "x-scope": "admin",
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "操作完成，发送时请检查 status 和 failure"
-          },
-          "400": {
-            "description": "请求参数无效"
-          },
-          "409": {
-            "description": "版本冲突或发信账号不可用"
-          },
-          "500": {
-            "description": "数据操作失败"
-          },
-          "503": {
-            "description": "数据库结构未就绪"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "format": "uuid"
-                  },
-                  "revision": {
-                    "type": "integer",
-                    "minimum": 0
-                  }
-                },
-                "required": [
-                  "id",
-                  "revision"
                 ]
               }
             }
@@ -1636,12 +1500,6 @@
                       },
                       "enabled": {
                         "type": "boolean"
-                      },
-                      "domains": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
                       },
                       "key": {
                         "type": "string",

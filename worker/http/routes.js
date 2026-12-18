@@ -21,9 +21,7 @@ const API_ROUTE_DEFINITIONS = Object.freeze([
     path: '/api/admin/outbound',
     operations: {
       GET: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ, run: outbound },
-      PUT: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.WRITE, run: outbound },
       POST: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.WRITE, run: outbound },
-      DELETE: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.WRITE, run: outbound },
     },
   }),
   defineRoute({

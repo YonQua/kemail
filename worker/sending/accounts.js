@@ -165,57 +165,12 @@ export async function domainOperation({ env, input, client, signal }) {
 export async function saveAccount({ env, input, signal, accountId, previous, codec, token, client }) {
   const db = env.DB
   const { id, revision, name, enabled, key } = input
-  const legacy = input.domains !== undefined
-  const domains = Array.isArray(input.domains)
-    ? input.domains.map((d) => (typeof d === 'string' ? d.toLowerCase() : d))
-    : legacy
-      ? null
-      : []
-  if (
-    typeof name !== 'string' ||
-    !name.trim() ||
-    name.length > 80 ||
-    typeof enabled !== 'boolean' ||
-    !Array.isArray(domains) ||
-    !domains.every((d) => typeof d === 'string') ||
-    new Set(domains).size !== domains.length
-  )
+  if (typeof name !== 'string' || !name.trim() || name.length > 80 || typeof enabled !== 'boolean' ||
+      Object.keys(input).some(k => !['id', 'revision', 'name', 'enabled', 'key'].includes(k))) {
     return fail('INVALID_INPUT')
-  const local = new Set(legacy ? await activeDomains(db) : [])
-  if (domains.some(d => !local.has(d))) return fail('DOMAIN_INACTIVE')
+  }
   const remote = await resendDomains(client)
-  if (domains.some((d) => remote.get(d)?.status === 'sending_disabled')) return fail('SENDING_DISABLED', 409)
-  if (domains.some((d) => remote.get(d)?.status !== 'verified')) return fail('DOMAIN_NOT_VERIFIED', 409)
-  const { writes: updates, refreshed } = await collectSnapshots(env, signal, { exclude: accountId })
-  if (legacy && updates.length !== refreshed.size) {
-    await db.batch(updates)
-    return fail('SYNC_INCOMPLETE', 409)
-  }
-  if (legacy && !enabled) {
-    // Disabled accounts cannot acquire new bindings during reconciliation.
-    const { results } = await db.prepare('SELECT domain FROM resend_bindings WHERE account_id=?').bind(accountId).all()
-    const existing = new Set(results.map(row => row.domain))
-    for (const domain of local) {
-      if (remote.get(domain)?.status === 'verified' && !existing.has(domain)) return fail('SYNC_INCOMPLETE', 409)
-    }
-  }
-  if (domains.length) {
-    // Fresh inventories supersede persisted rows only for successful reads.
-    const { results } = await db.prepare(`
-      SELECT d.value AS domain, b.account_id AS owner, i.account_id AS team
-      FROM json_each(?) d
-      LEFT JOIN resend_bindings b ON b.domain=d.value
-      LEFT JOIN resend_inventory i ON i.domain=d.value AND i.account_id<>?
-    `).bind(JSON.stringify(domains), accountId).all()
-    const registered = new Set()
-    for (const inventory of refreshed.values()) {
-      for (const domain of inventory.keys()) registered.add(domain)
-    }
-    for (const { domain, owner, team } of results) {
-      if (owner === accountId) continue
-      if (owner || registered.has(domain) || (team && !refreshed.has(team))) return fail('DOMAIN_BOUND', 409)
-    }
-  }
+  const { writes: updates } = await collectSnapshots(env, signal, { exclude: accountId })
   const credential = key ? JSON.stringify(await codec.encode(token, accountId, 'resend')) : previous.credential
   const next = crypto.randomUUID()
   const checkedAt = new Date().toISOString()
@@ -242,18 +197,6 @@ export async function saveAccount({ env, input, signal, accountId, previous, cod
         )
         .bind(...fields)
 
-  const writes = [write, ...updates, ...reconcile(db)]
-  if (legacy) {
-    const chosen = JSON.stringify(domains)
-    writes.push(
-      db
-        .prepare(
-          `UPDATE resend_bindings SET paused=domain NOT IN (SELECT value FROM json_each(?))
-      WHERE account_id=? AND EXISTS (SELECT 1 FROM resend_accounts WHERE id=? AND revision=?)`,
-        )
-        .bind(chosen, accountId, accountId, next),
-    )
-  }
-  const [saved] = await db.batch(writes)
+  const [saved] = await db.batch([write, ...updates, ...reconcile(db)])
   return saved.meta.changes ? jsonResponse({ ok: true }) : fail('STALE_ACCOUNT', 409)
 }

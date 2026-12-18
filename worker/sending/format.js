@@ -1,3 +1,7 @@
+export function validMessageId(id) {
+  return typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)
+}
+
 // Accept only the canonical markup emitted by the editor, never arbitrary HTML.
 export function validBodyHtml(html) {
   if (html == null) return true

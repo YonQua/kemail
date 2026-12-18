@@ -31,5 +31,3 @@ task_state.md
 accounts/
 resend.key.txt
 cloudflare.key.txt
-/migrations/*
-!/migrations/*.sql

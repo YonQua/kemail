@@ -1,39 +1,40 @@
 import { jsonResponse } from '../http/response.js'
-
+import { validMessageId } from './format.js'
 import groups from '../../shared/delivery-groups.json' with { type: 'json' }
 
+const listKeys = new Set(['q', 'from', 'to', 'domain', 'status', 'sort', 'start', 'end', 'cursor', 'limit'])
 const known = Object.values(groups).flat()
 const domain = "lower(substr(sender,instr(sender,'@')+1))"
 const invalid = () => jsonResponse({ ok: false, code: 'INVALID_INPUT', error: 'INVALID_INPUT' }, 400)
 
 export async function listSent(db, params, fields) {
-  if (params.get('view') === 'domains') {
+  if (params.has('view')) {
+    if (params.size !== 1 || params.get('view') !== 'domains') return invalid()
     const { results } = await db.prepare(
-      `SELECT DISTINCT ${domain} AS domain FROM outbound_messages WHERE status!='draft' ORDER BY domain`,
+      `SELECT DISTINCT ${domain} AS domain FROM outbound_messages ORDER BY domain`,
     ).all()
     return jsonResponse({ ok: true, domains: results.map((r) => r.domain) })
   }
+  const keys = new Set(params.keys())
+  if (keys.size !== params.size || [...keys].some(key => !listKeys.has(key))) return invalid()
   const get = (key) => params.get(key)?.trim() || ''
   const sort = params.get('sort') ?? 'desc'
   const limit = Number(params.get('limit') ?? 30)
-  const offset = Number(params.get('offset') ?? 0)
   if (
-    !['asc', 'desc'].includes(sort) || !Number.isInteger(limit) || limit < 1 || limit > 100 ||
-    !Number.isSafeInteger(offset) || offset < 0
+    !['asc', 'desc'].includes(sort) || !Number.isInteger(limit) || limit < 1 || limit > 100
   ) return invalid()
-  const where = ["(status='draft')=0"]
+  const where = []
   const args = []
   function add(sql, ...values) {
     where.push(sql)
     args.push(...values)
   }
   if (params.has('cursor')) {
-    if (params.has('offset')) return invalid()
     try {
       const cursor = JSON.parse(atob(get('cursor')))
       if (!Array.isArray(cursor) || cursor.length !== 3 || cursor.some(value => typeof value !== 'string')) return invalid()
       const [order, time, id] = cursor
-      if (order !== sort || new Date(time).toISOString() !== time || !/^[a-f0-9-]{36}$/.test(id)) return invalid()
+      if (order !== sort || new Date(time).toISOString() !== time || !validMessageId(id)) return invalid()
       add(`(updated_at,id) ${sort === 'desc' ? '<' : '>'} (?,?)`, time, id)
     } catch {
       return invalid()
@@ -65,9 +66,9 @@ export async function listSent(db, params, fields) {
     : ''
   if (status) args.push(JSON.stringify(groups[status] ?? known))
   const { results } = await db.prepare(`SELECT * FROM (
-    SELECT ${fields},substr(body,1,120) AS preview FROM outbound_messages WHERE ${where.join(' AND ')}
-    ) ${filter} ORDER BY updated_at ${sort},id ${sort} LIMIT ? OFFSET ?`)
-    .bind(...args, limit + 1, offset).all()
+    SELECT ${fields},substr(body,1,120) AS preview FROM outbound_messages ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ) ${filter} ORDER BY updated_at ${sort},id ${sort} LIMIT ?`)
+    .bind(...args, limit + 1).all()
   const more = results.length > limit
   const messages = results.slice(0, limit)
   for (const row of messages) row.preview = row.preview.replace(/\s+/g, ' ').trim()

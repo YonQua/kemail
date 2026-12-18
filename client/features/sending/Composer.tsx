@@ -27,7 +27,7 @@ function replyRecipient(mail: MailDetail) {
 }
 
 function emptyDraft(): Draft {
-  return { id: crypto.randomUUID(), revision: 0, sender: '', recipient: '', subject: '', body: '' }
+  return { id: crypto.randomUUID(), sender: '', recipient: '', subject: '', body: '' }
 }
 
 export function forwardDraft(sender: string, subject: string, body: string): Draft {
