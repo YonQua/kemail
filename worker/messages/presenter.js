@@ -1,3 +1,4 @@
+import { replyHeaders } from '../mail/reply-headers.js'
 import { normalizeAddress, normalizeHeaders, normalizeText } from '../shared/text.js'
 
 function parseStoredJson(value, fallback) {
@@ -63,7 +64,7 @@ export function formatMessageDetail(row, { includeSource }) {
       source: includeSource && sourceAvailable ? String(row.raw_source || '') : '',
     },
     artifacts: normalizeStoredArtifacts(row.artifacts_json),
-    headers,
+    headers: includeSource && sourceAvailable ? replyHeaders(headers, row.raw_source) : headers,
     attachments,
   }
 }

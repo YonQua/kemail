@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { PageCache } from '../../pageCache'
+import { usePageRead, usePageReload } from '../../hooks/usePageRead'
+import { useCallback, useMemo, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import {
   batchUpdateDomainPolicy,
@@ -13,6 +15,8 @@ import { DomainListView } from './DomainListView'
 import { QuickIssueCard } from './QuickIssueCard'
 
 interface DomainsPageProps {
+  domainsChanged: () => void
+  cache: PageCache['domains']
   token: string
   onOpenInboxForAddress: (address: string) => void
   onNotify: (message: string, tone?: 'success' | 'error') => void
@@ -39,43 +43,56 @@ function summarizeDomainSyncDiff(
   return parts.length > 0 ? `（${parts.join('，')}）` : '（无新增或状态变化）'
 }
 
-export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsPageProps) {
-  const [domains, setDomains] = useState<ManagedDomain[]>([])
-  const [loading, setLoading] = useState(false)
+export function DomainsPage({ domainsChanged, cache, token, onOpenInboxForAddress, onNotify }: DomainsPageProps) {
+  const { begin: beginRead } = usePageRead()
+  const [domains, setDomains] = useState<ManagedDomain[]>(cache.rows ?? [])
+  const [loading, setLoading] = useState(true)
+  const [verified, setVerified] = useState(false)
   const [syncing, setSyncing] = useState(false)
+  const readOnly = !verified || loading || syncing
   const [batchUpdating, setBatchUpdating] = useState(false)
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<'all' | 'enabled' | 'disabled'>('all')
   const [selectedZoneIds, setSelectedZoneIds] = useState<string[]>([])
   const [togglingZoneIds, setTogglingZoneIds] = useState<Set<string>>(() => new Set())
-  const requestIdRef = useRef(0)
-  const loadIdRef = useRef(0)
+  const writing = syncing || batchUpdating || togglingZoneIds.size > 0
 
   const [generating, setGenerating] = useState(false)
   const [generated, setGenerated] = useState<GeneratedMailbox | null>(null)
 
+  const applyDomains = useCallback((rows?: ManagedDomain[]) => {
+    if (!Array.isArray(rows)) throw new Error('缺少域名列表')
+    cache.rows = rows
+    setVerified(true)
+    setDomains(rows)
+    const validIds = new Set(rows.map(d => d.zone_id))
+    setSelectedZoneIds(prev => prev.filter(id => validIds.has(id)))
+    return rows
+  }, [cache])
+
   const loadDomains = useCallback(async () => {
-    const reqId = ++requestIdRef.current
-    const loadId = ++loadIdRef.current
+    const signal = beginRead()
+    if (signal.aborted) return
     setLoading(true)
     try {
-      const data = await listManagedDomains(token)
-      if (reqId !== requestIdRef.current) return
-      const nextDomains = data.domains || []
-      setDomains(nextDomains)
-      const validIds = new Set(nextDomains.map((d) => d.zone_id))
-      setSelectedZoneIds((prev) => prev.filter((id) => validIds.has(id)))
+      const data = await listManagedDomains(token, signal)
+      if (signal.aborted) return
+      applyDomains(data.domains)
     } catch (err) {
-      if (reqId !== requestIdRef.current) return
+      if (signal.aborted) return
+      setVerified(false)
       onNotify(`域名池加载失败: ${(err as Error).message}`, 'error')
     } finally {
-      if (loadId === loadIdRef.current) setLoading(false)
+      if (!signal.aborted) setLoading(false)
     }
-  }, [onNotify, token])
+  }, [applyDomains, beginRead, onNotify, token])
 
-  useEffect(() => {
-    void loadDomains()
-  }, [loadDomains])
+  const invalidate = usePageReload(cache.events, loadDomains)
+
+  function invalidateDomains() {
+    delete cache.rows
+    invalidate()
+  }
 
   const enabledCount = useMemo(
     () => domains.filter((d) => Boolean(d.issuable_enabled)).length,
@@ -100,23 +117,19 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
   }, [domains, filter, search])
 
   const handleSync = async () => {
-    const reqId = ++requestIdRef.current
     const snapshot = domains
     setSyncing(true)
     try {
       const data = await syncManagedDomains(token)
-      if (reqId !== requestIdRef.current) return
-      const nextDomains = data.domains || []
-      setDomains(nextDomains)
-      const validIds = new Set(nextDomains.map((d) => d.zone_id))
-      setSelectedZoneIds((prev) => prev.filter((id) => validIds.has(id)))
-      const diffSuffix = summarizeDomainSyncDiff(snapshot, nextDomains)
+      domainsChanged()
+      invalidateDomains()
+      const rows = data.domains ?? []
+      const diffSuffix = summarizeDomainSyncDiff(snapshot, rows)
       onNotify(
-        `域名同步完成，共 ${data.synced_count ?? nextDomains.length} 个 Zone${diffSuffix}`,
+        `域名同步完成，共 ${data.synced_count ?? rows.length} 个 Zone${diffSuffix}`,
         'success'
       )
     } catch (err) {
-      if (reqId !== requestIdRef.current) return
       onNotify(`域名同步失败: ${(err as Error).message}`, 'error')
     } finally {
       setSyncing(false)
@@ -126,19 +139,14 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
   const handleToggleSingle = async (domain: ManagedDomain) => {
     if (togglingZoneIds.has(domain.zone_id)) return
     const next = domain.issuable_enabled ? 0 : 1
-    requestIdRef.current += 1
     setTogglingZoneIds((prev) => new Set(prev).add(domain.zone_id))
     try {
-      const data = await updateDomainPolicy(token, domain.zone_id, {
+      await updateDomainPolicy(token, domain.zone_id, {
         issuable_enabled: next,
         note: domain.note || '',
       })
-      if (data.domain) {
-        setDomains((prev) =>
-          prev.map((item) => (item.zone_id === data.domain!.zone_id ? data.domain! : item))
-        )
-        onNotify(`${domain.domain} 已${next ? '启用发放' : '停用发放'}`, 'success')
-      }
+      invalidateDomains()
+      onNotify(`${domain.domain} 已${next ? '启用发放' : '停用发放'}`, 'success')
     } catch (err) {
       onNotify(`更新失败: ${(err as Error).message}`, 'error')
     } finally {
@@ -152,16 +160,15 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
 
   const handleBatchToggle = async (issuableEnabled: 0 | 1) => {
     if (!selectedZoneIds.length) return
-    requestIdRef.current += 1
     setBatchUpdating(true)
     try {
       await batchUpdateDomainPolicy(token, selectedZoneIds, issuableEnabled)
+      invalidateDomains()
       onNotify(
         `已批量${issuableEnabled ? '启用' : '停用'} ${selectedZoneIds.length} 个域名的发放策略`,
         'success'
       )
       setSelectedZoneIds([])
-      await loadDomains()
     } catch (err) {
       onNotify(`批量更新失败: ${(err as Error).message}`, 'error')
     } finally {
@@ -170,13 +177,13 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
   }
 
   const handleGenerateAddress = async () => {
+    setGenerated(null)
     setGenerating(true)
     try {
       const data = await createMailbox(token)
-      if (data.mailbox) {
-        setGenerated(data.mailbox)
-        onNotify('测试邮箱已生成', 'success')
-      }
+      if (!data.mailbox?.address) throw new Error('未返回邮箱地址')
+      setGenerated(data.mailbox)
+      onNotify('测试邮箱已生成', 'success')
     } catch (err) {
       onNotify(`生成地址失败: ${(err as Error).message}`, 'error')
     } finally {
@@ -193,7 +200,7 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
       <div className="page-container">
         <div className="page-header">
           <div>
-            <h2>域名池管理</h2>
+            <h2>域名管理</h2>
             <p>每小时更新 Cloudflare 返回的 Zone 状态。手动同步会停用列表中缺失的域名。</p>
           </div>
           <div className="page-actions">
@@ -201,7 +208,7 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
               type="button"
               className="btn btn-ghost"
               onClick={() => void loadDomains()}
-              disabled={loading || syncing}
+              disabled={loading || writing}
             >
               <RefreshCw size={14} className={loading ? 'ui-spin' : undefined} />
               <span>{loading ? '刷新中…' : '刷新'}</span>
@@ -210,7 +217,7 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
               type="button"
               className="btn btn-primary"
               onClick={() => void handleSync()}
-              disabled={syncing || loading}
+              disabled={writing || loading}
             >
               <RefreshCw size={14} className={syncing ? 'ui-spin' : undefined} />
               <span>{syncing ? '同步中…' : '同步 Cloudflare 域名'}</span>
@@ -218,8 +225,9 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
           </div>
         </div>
 
+        {!verified && !loading && <div role="alert">域名列表未能更新，请刷新后重试。</div>}
         <QuickIssueCard
-          enabledCount={issuableActiveCount}
+          enabledCount={readOnly ? 0 : issuableActiveCount}
           generating={generating}
           generated={generated}
           onGenerate={() => void handleGenerateAddress()}
@@ -273,7 +281,7 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                disabled={batchUpdating}
+                disabled={readOnly || writing}
                 onClick={() => void handleBatchToggle(1)}
               >
                 {batchUpdating ? '更新中…' : '批量启用发放'}
@@ -281,7 +289,7 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
               <button
                 type="button"
                 className="btn btn-danger btn-sm"
-                disabled={batchUpdating}
+                disabled={readOnly || writing}
                 onClick={() => void handleBatchToggle(0)}
               >
                 {batchUpdating ? '更新中…' : '批量停用发放'}
@@ -289,7 +297,7 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                disabled={batchUpdating}
+                disabled={readOnly || writing}
                 onClick={() => setSelectedZoneIds([])}
               >
                 取消选择
@@ -305,7 +313,7 @@ export function DomainsPage({ token, onOpenInboxForAddress, onNotify }: DomainsP
           selectedSet={selectedSet}
           allVisibleSelected={allVisibleSelected}
           togglingZoneIds={togglingZoneIds}
-          batchUpdating={batchUpdating}
+          batchUpdating={readOnly || batchUpdating}
           onToggleSelectAll={() =>
             setSelectedZoneIds(allVisibleSelected ? [] : filteredDomains.map((d) => d.zone_id))
           }

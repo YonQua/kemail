@@ -1,59 +1,75 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { PageCache } from '../../pageCache'
+import { usePageRead } from '../../hooks/usePageRead'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ExternalLink, RefreshCw } from 'lucide-react'
-import { getOpenApiSpec, type OpenApiDoc } from '../../api/analysis'
+import { getOpenApiSpec } from '../../api/analysis'
 import { EmptyState, Skeleton } from '../../components/ui'
 import { EndpointCard, renderInlineCode } from './EndpointCard'
 import { extractEndpoints } from './openapi-utils'
 
 interface DocsPageProps {
+  cache: PageCache['docs']
   token: string
   canAdmin: boolean
   onNotify: (message: string, tone?: 'success' | 'error') => void
 }
 
-export function DocsPage({ token, canAdmin, onNotify }: DocsPageProps) {
-  const [mode, setMode] = useState<'public' | 'admin'>('public')
-  const [spec, setSpec] = useState<OpenApiDoc | null>(null)
-  const [loading, setLoading] = useState(false)
+export function DocsPage({ cache, token, canAdmin, onNotify }: DocsPageProps) {
+  const [mode, setMode] = useState(cache.mode)
+  const { begin: beginRead } = usePageRead(mode)
+  const [spec, setSpec] = useState(cache.specs[mode] ?? null)
+  const [loading, setLoading] = useState(!spec)
   const [loadError, setLoadError] = useState('')
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
-  const requestIdRef = useRef(0)
+  const [expanded, setExpanded] = useState(cache.expanded[mode])
+
+  function selectMode(next: 'public' | 'admin') {
+    if (mode === next) return
+    cache.mode = next
+    setMode(next)
+    setExpanded(cache.expanded[next])
+    setSpec(cache.specs[next] ?? null)
+    setLoading(!cache.specs[next])
+    setLoadError('')
+  }
 
   const loadSpec = useCallback(
     async (targetMode: 'public' | 'admin') => {
-      const reqId = ++requestIdRef.current
+      const signal = beginRead()
       setLoading(true)
       setLoadError('')
       setSpec(null)
       try {
-        const data = await getOpenApiSpec(token, targetMode)
-        if (reqId !== requestIdRef.current) return
+        const data = await getOpenApiSpec(token, targetMode, signal)
+        if (signal.aborted) return
+        if (!data.paths) throw new Error('文档内容不完整')
+        cache.specs[targetMode] = data
         setSpec(data)
       } catch (err) {
-        if (reqId !== requestIdRef.current) return
+        if (signal.aborted) return
         const msg = (err as Error).message || '加载失败'
         setLoadError(msg)
         onNotify(`文档加载失败: ${msg}`, 'error')
       } finally {
-        if (reqId === requestIdRef.current) setLoading(false)
+        if (!signal.aborted) setLoading(false)
       }
     },
-    [onNotify, token]
+    [beginRead, cache, onNotify, token]
   )
 
   useEffect(() => {
-    setExpanded({})
-    void loadSpec(mode)
-  }, [loadSpec, mode])
+    if (!cache.specs[mode]) void loadSpec(mode)
+  }, [cache, loadSpec, mode])
 
   const endpoints = useMemo(() => extractEndpoints(spec), [spec])
   const defaultOpen = mode === 'public'
 
   const handleToggleEndpoint = useCallback(
     (id: string) => {
-      setExpanded((prev) => ({ ...prev, [id]: !(prev[id] ?? defaultOpen) }))
+      const next = { ...expanded, [id]: !(expanded[id] ?? defaultOpen) }
+      cache.expanded[mode] = next
+      setExpanded(next)
     },
-    [defaultOpen]
+    [cache, defaultOpen, expanded, mode]
   )
 
   return (
@@ -61,7 +77,7 @@ export function DocsPage({ token, canAdmin, onNotify }: DocsPageProps) {
       <div className="page-container">
         <div className="page-header">
           <div>
-            <h2>文档中心</h2>
+            <h2>接口文档</h2>
             <p>
               {renderInlineCode(
                 spec?.info?.description || '查看与复制 OpenAPI 3.1 接口契约。'
@@ -75,7 +91,7 @@ export function DocsPage({ token, canAdmin, onNotify }: DocsPageProps) {
                 role="tab"
                 aria-selected={mode === 'public'}
                 className={mode === 'public' ? 'active' : ''}
-                onClick={() => setMode('public')}
+                onClick={() => selectMode('public')}
               >
                 公开主链接口
               </button>
@@ -85,7 +101,7 @@ export function DocsPage({ token, canAdmin, onNotify }: DocsPageProps) {
                   role="tab"
                   aria-selected={mode === 'admin'}
                   className={mode === 'admin' ? 'active' : ''}
-                  onClick={() => setMode('admin')}
+                  onClick={() => selectMode('admin')}
                 >
                   内部完整接口
                 </button>

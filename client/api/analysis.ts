@@ -59,25 +59,27 @@ export interface OpenApiDoc {
   }
 }
 
-export function getAnalysisSummary(token: string) {
-  return apiFetch<{ summary?: AnalysisSummary }>(token, '/api/analysis/summary')
+export function getAnalysisSummary(token: string, signal?: AbortSignal) {
+  return apiFetch<{ summary?: AnalysisSummary }>(token, '/api/analysis/summary', { signal })
 }
 
-export function getAnalysisTrend(token: string, days: number) {
+export function getAnalysisTrend(token: string, days: number, signal?: AbortSignal) {
   return apiFetch<{ trend?: { series?: TrendPoint[] } }>(
     token,
-    `/api/analysis/trend?days=${days}`
+    `/api/analysis/trend?days=${days}`,
+    { signal }
   )
 }
 
-export function getAnalysisSenders(token: string, days: number, limit = 6) {
+export function getAnalysisSenders(token: string, days: number, limit = 6, signal?: AbortSignal) {
   return apiFetch<{ senders?: SenderBucket[] }>(
     token,
-    `/api/analysis/senders?limit=${limit}&days=${days}`
+    `/api/analysis/senders?limit=${limit}&days=${days}`,
+    { signal }
   )
 }
 
-export function getOpenApiSpec(token: string, mode: 'public' | 'admin') {
+export function getOpenApiSpec(token: string, mode: 'public' | 'admin', signal?: AbortSignal) {
   const path = mode === 'admin' ? '/api/admin/openapi' : '/api-docs-spec.json'
-  return apiFetch<OpenApiDoc>(token, path)
+  return apiFetch<OpenApiDoc>(token, path, { signal })
 }

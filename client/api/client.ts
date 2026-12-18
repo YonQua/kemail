@@ -5,6 +5,9 @@ export class ApiError extends Error {
   status: number
   code: string
   retryAfterSeconds: number
+  stage?: string
+  upstreamStatus?: number
+  upstreamMessage?: string
   operationStatus: string | null = null
   operationId: string | null
 
@@ -97,6 +100,11 @@ export async function apiFetch<T = Record<string, unknown>>(
       typeof data?.operation_id === 'string' ? data.operation_id : null
     )
     error.operationStatus = typeof data?.status === 'string' ? data.status : null
+    if (typeof data?.stage === 'string' && typeof data.upstreamStatus === 'number') {
+      error.stage = data.stage
+      error.upstreamStatus = data.upstreamStatus
+      if (typeof data.upstreamMessage === 'string') error.upstreamMessage = data.upstreamMessage
+    }
     throw error
   }
 

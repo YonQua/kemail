@@ -1,3 +1,5 @@
+import { MailWorkspace } from '../../components/MailWorkspace'
+import type { SendingDomains } from '../../hooks/useSendingDomains'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { extractEmailAddress } from '../../api/client'
 import { batchDeleteMessages, deleteMessage, listMessages } from '../../api/messages'
@@ -19,7 +21,11 @@ const REFRESH_TIMEOUT_MS = 10000
 
 interface InboxPageProps {
   token: string
+  sending: SendingDomains
+  onCompose: (mail: MailDetail, forward?: boolean) => void
   canAdmin: boolean
+  preferences: import('../../Preferences').ReadingPreferences
+  selected: boolean
   active: boolean
   refreshNonce: number
   initialPage: MailListResponse | null
@@ -32,8 +38,10 @@ interface InboxPageProps {
 
 export function InboxPage({
   token,
+  sending,
+  onCompose,
   canAdmin,
-  active,
+  preferences, selected, active,
   refreshNonce,
   initialPage,
   presetFilters,
@@ -67,7 +75,7 @@ export function InboxPage({
   const bgAbortRef = useRef<AbortController | null>(null)
   const pendingBgRefreshRef = useRef(false)
   const bgRefreshRef = useRef<() => Promise<void>>(async () => {})
-  const wasActiveRef = useRef(active)
+  const wasActiveRef = useRef(selected)
   const initializedForTokenRef = useRef('')
 
   const queryRef = useRef(query)
@@ -292,7 +300,14 @@ export function InboxPage({
 
   bgRefreshRef.current = refreshInBackground
 
-  const handleFullRefresh = useCallback(() => fetchMails(queryRef.current), [fetchMails])
+  const hasFilters = Boolean(
+    query.query || query.from || query.to || query.subject || query.unread || query.tagId || query.recipientDomain
+  )
+  const handleFullRefresh = useCallback(async () => {
+    // Returning with a different query already triggers a full fetch below.
+    if (presetFilters || (!wasActiveRef.current && hasFilters)) return
+    await fetchMails(queryRef.current)
+  }, [fetchMails, hasFilters, presetFilters])
 
   useInboxSync({
     active,
@@ -354,18 +369,13 @@ export function InboxPage({
 
   useEffect(() => {
     const wasActive = wasActiveRef.current
-    wasActiveRef.current = active
-    if (!active || wasActive || presetFilters) return
-    const q = queryRef.current
-    const hasActiveFilters = Boolean(
-      q.query || q.from || q.to || q.subject || q.unread || q.tagId || q.recipientDomain
-    )
-    if (!hasActiveFilters) return
-    const nextQuery: MailQuery = { ...DEFAULT_QUERY, sort: q.sort }
+    wasActiveRef.current = selected
+    if (!selected || wasActive || presetFilters || !hasFilters) return
+    const nextQuery: MailQuery = { ...DEFAULT_QUERY, sort: queryRef.current.sort }
     queryRef.current = nextQuery
     setQuery(nextQuery)
     void fetchMails(nextQuery, { resetOnSwitch: true })
-  }, [active, fetchMails, presetFilters])
+  }, [selected, fetchMails, hasFilters, presetFilters])
 
   useEffect(() => {
     if (!presetFilters) return
@@ -550,6 +560,15 @@ export function InboxPage({
     catalogs.clearTagError()
     setTagsDialogOpen(true)
   }, [catalogs])
+  useEffect(() => {
+    if (!active || !mobileDrawerOpen || searchDialogOpen || cleanupRuleDraft) return
+    const back = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && matchMedia('(max-width: 960px)').matches && !document.querySelector('[role="dialog"]')) setMobileDrawerOpen(false)
+    }
+    document.addEventListener('keydown', back)
+    return () => document.removeEventListener('keydown', back)
+  }, [active, mobileDrawerOpen, searchDialogOpen, cleanupRuleDraft])
+
   const handleCloseMobile = useCallback(() => setMobileDrawerOpen(false), [])
   const handleFilterAddress = useCallback(
     (field: 'from' | 'to', address: string) => updateQuery({ [field]: address }),
@@ -576,7 +595,7 @@ export function InboxPage({
   )
 
   return (
-    <div className="inbox-workspace">
+    <MailWorkspace preferences={preferences}>
       <MailList
         mails={mails}
         activeMailId={activeMail?.id ?? null}
@@ -607,9 +626,17 @@ export function InboxPage({
       />
 
       <MailReader
+        key={`${activeMail?.id}-${preferences.remoteImages}-${preferences.preferText}`}
+        preferences={preferences}
+        visible={active}
+        sending={sending}
+        onCompose={onCompose}
         activeMail={activeMail}
         detail={detail}
         loading={detailLoading}
+        previous={!!activeMail && mails[0]?.id !== activeMail.id}
+        next={!!activeMail && mails.at(-1)?.id !== activeMail.id}
+        move={handleKeyNavigate}
         mobileOpen={mobileDrawerOpen}
         canAdmin={canAdmin}
         tags={catalogs.tags}
@@ -671,6 +698,6 @@ export function InboxPage({
       )}
 
       <ConfirmDialog {...dialogProps} />
-    </div>
+    </MailWorkspace>
   )
 }

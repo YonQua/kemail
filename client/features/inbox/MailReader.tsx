@@ -1,10 +1,10 @@
+import { PaneTitle, MailArrows, ReaderBack, AddressCopy } from '../../components/MailWorkspace'
+import { canSendFrom } from '../../api/outbound'
+import type { SendingDomains } from '../../hooks/useSendingDomains'
 import { memo, useEffect, useId, useMemo, useState, type FormEvent } from 'react'
 import {
-  ArrowLeft,
   ChevronDown,
   ChevronUp,
-  Code2,
-  Copy,
   FileText,
   Filter,
   Image as ImageIcon,
@@ -16,7 +16,6 @@ import {
   X,
 } from 'lucide-react'
 import {
-  copyToClipboard,
   extractEmailAddress,
   formatBytes,
   formatDateFull,
@@ -26,10 +25,17 @@ import { hasRemoteMediaUrls, MailHtmlFrame } from '../../components/MailHtmlFram
 import { EmptyState, MailReaderSkeleton } from '../../components/ui'
 
 interface MailReaderProps {
+  preferences: import('../../Preferences').ReadingPreferences
+  visible: boolean
   activeMail: MailSummary | null
   detail: MailDetail | null
   loading: boolean
+  previous: boolean
+  next: boolean
+  move: (step: 1 | -1) => void
   mobileOpen: boolean
+  sending: SendingDomains
+  onCompose: (mail: MailDetail, forward?: boolean) => void
   canAdmin: boolean
   tags: TagRecord[]
   tagBusy: boolean
@@ -54,10 +60,12 @@ function parseStatusLabel(status?: string) {
 }
 
 export const MailReader = memo(function MailReader({
-  activeMail,
+  preferences, visible, activeMail,
   detail,
   loading,
-  mobileOpen,
+  previous, next, move, mobileOpen,
+  sending,
+  onCompose,
   canAdmin,
   tags,
   tagBusy,
@@ -69,8 +77,8 @@ export const MailReader = memo(function MailReader({
   onRemoveTag,
   onNotify,
 }: MailReaderProps) {
-  const [renderMode, setRenderMode] = useState<RenderMode>('text')
-  const [allowRemoteForId, setAllowRemoteForId] = useState<number | null>(null)
+  const [mode, setRenderMode] = useState<RenderMode>()
+  const [imageOverride, setImageOverride] = useState<boolean>()
   const [tagInput, setTagInput] = useState('')
   const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false)
   const tagSuggestionsId = useId()
@@ -78,21 +86,18 @@ export const MailReader = memo(function MailReader({
   const currentDetail =
     !loading && detail && activeMail && detail.id === activeMail.id ? detail : null
 
+  // The first message is preselected even when the mobile reader is closed.
+  const [opened, setOpened] = useState(false)
   useEffect(() => {
-    setTagInput('')
-    setMobileDetailsOpen(false)
-    if (!currentDetail) return
-    setRenderMode(currentDetail.content?.html ? 'html' : 'text')
-  }, [activeMail?.id, currentDetail?.id, currentDetail?.content?.html])
-
-  const copyValue = async (value: string, label: string) => {
-    try {
-      await copyToClipboard(value)
-      onNotify(`${label}已复制`, 'success')
-    } catch {
-      onNotify('复制失败，请手动选择复制', 'error')
+    if (opened || !visible || !currentDetail) return
+    const desktop = matchMedia('(min-width: 961px)')
+    const check = () => {
+      if (mobileOpen || desktop.matches) setOpened(true)
     }
-  }
+    check()
+    desktop.addEventListener('change', check)
+    return () => desktop.removeEventListener('change', check)
+  }, [currentDetail, mobileOpen, visible, opened])
 
   const handleTagSubmit = async (event: FormEvent) => {
     event.preventDefault()
@@ -115,8 +120,10 @@ export const MailReader = memo(function MailReader({
   const senderDisplay = currentDetail?.original_sender || currentDetail?.sender || ''
   const senderAddress = currentDetail?.original_sender || extractEmailAddress(currentDetail?.sender)
   const recipientDisplay = currentDetail?.original_recipient || currentDetail?.recipient || ''
+  const content = currentDetail?.content
+  const renderMode = mode ?? (content?.html && !(preferences.preferText && content.text?.trim()) ? 'html' : 'text')
   const showHtml = Boolean(renderMode === 'html' && currentDetail?.content?.html)
-  const allowRemote = Boolean(currentDetail && allowRemoteForId === currentDetail.id)
+  const allowRemote = imageOverride ?? preferences.remoteImages
   const htmlHasRemote = useMemo(
     () => hasRemoteMediaUrls(currentDetail?.content?.html),
     [currentDetail?.content?.html]
@@ -133,14 +140,10 @@ export const MailReader = memo(function MailReader({
       className={`reader-pane${mobileOpen ? ' mobile-open' : ''}`}
       aria-label="邮件阅读器"
     >
-      <div className="pane-title-bar">
-        <h2 className="pane-title">阅读器</h2>
-      </div>
+      <PaneTitle title="阅读器"><MailArrows previous={previous} next={next} move={move} /></PaneTitle>
       <div className="reader-mobile-bar">
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onCloseMobile}>
-          <ArrowLeft size={15} />
-          <span>返回</span>
-        </button>
+        <ReaderBack close={onCloseMobile} />
+        <MailArrows previous={previous} next={next} move={move} />
         {currentDetail && (
           <div className="reader-mobile-bar-actions">
             <button
@@ -196,15 +199,7 @@ export const MailReader = memo(function MailReader({
                     <span className="reader-address-value" title={display}>{display}</span>
                     {address && (
                       <>
-                        <button
-                          type="button"
-                          className="btn btn-ghost reader-icon-action"
-                          onClick={() => void copyValue(address, label)}
-                          title={`复制${label}`}
-                          aria-label={`复制${label}`}
-                        >
-                          <Copy size={13} />
-                        </button>
+                        <AddressCopy address={address} label={label} notify={onNotify} />
                         <button
                           type="button"
                           className="btn btn-ghost reader-icon-action"
@@ -230,7 +225,7 @@ export const MailReader = memo(function MailReader({
 
               <div className={`reader-action-bar${mobileDetailsOpen ? ' mobile-expanded' : ''}`}>
                 <div className="reader-action-left">
-                  <div className="segmented reader-view-tabs" role="tablist" aria-label="正文视图切换">
+                  <div className="reader-view-tabs" role="tablist" aria-label="正文视图切换">
                     {Boolean(currentDetail.content?.html) && (
                       <button
                         type="button"
@@ -259,24 +254,23 @@ export const MailReader = memo(function MailReader({
                         className={renderMode === 'source' ? 'active' : ''}
                         onClick={() => setRenderMode('source')}
                       >
-                        <Code2 size={13} />
                         <span>原始 MIME</span>
                       </button>
                     )}
                   </div>
 
-                  {hasRemote && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm reader-image-toggle"
-                      aria-label={imageAction}
-                      aria-pressed={allowRemote}
-                      title={allowRemote ? '重新拦截本封邮件的远程图片' : '仅为本封邮件加载远程图片'}
-                      onClick={() => setAllowRemoteForId(allowRemote ? null : currentDetail.id)}
-                    >
-                      {allowRemote ? <ImageOff size={15} /> : <ImageIcon size={15} />}
-                      <span>{imageAction}</span>
-                    </button>
+                  {canAdmin && (sending.state === 'error' || sending.domains.length > 0) && (
+                    <div className="reader-mail-actions" role="group" aria-label="邮件操作">
+                      {sending.state === 'error' && (
+                        <button type="button" onClick={sending.refresh}>重新读取发信域名</button>
+                      )}
+                      {canSendFrom(extractEmailAddress(recipientDisplay), sending.domains) && (
+                        <button type="button" onClick={() => onCompose(currentDetail)}>回复</button>
+                      )}
+                      {sending.domains.length > 0 && (
+                        <button type="button" onClick={() => onCompose(currentDetail, true)}>转发</button>
+                      )}
+                    </div>
                   )}
                 </div>
 
@@ -324,6 +318,20 @@ export const MailReader = memo(function MailReader({
                         ))}
                       </datalist>
                     </form>
+                  )}
+
+                  {hasRemote && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm reader-image-toggle"
+                      aria-label={imageAction}
+                      aria-pressed={allowRemote}
+                      title={allowRemote ? '重新拦截本封邮件的远程图片' : '仅为本封邮件加载远程图片'}
+                      onClick={() => setImageOverride(!allowRemote)}
+                    >
+                      {allowRemote ? <ImageOff size={15} /> : <ImageIcon size={15} />}
+                      <span>{imageAction}</span>
+                    </button>
                   )}
 
                   {canAdmin && onCreateCleanupRule && (
@@ -376,7 +384,7 @@ export const MailReader = memo(function MailReader({
                   <MailHtmlFrame
                     mailId={currentDetail.id}
                     html={currentDetail.content?.html || ''}
-                    allowRemote={allowRemote}
+                    allowRemote={opened && allowRemote}
                   />
                 ) : renderMode === 'source' && currentDetail.source_available ? (
                   <pre className="mail-pre source">{currentDetail.content?.source || ''}</pre>

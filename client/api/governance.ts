@@ -10,8 +10,8 @@ export interface CleanupRulePayload {
   note: string
 }
 
-export function getGovernanceSettings(token: string) {
-  return apiFetch<{ settings?: GovernanceSettings }>(token, '/api/admin/governance/settings')
+export function getGovernanceSettings(token: string, signal?: AbortSignal) {
+  return apiFetch<{ settings?: GovernanceSettings }>(token, '/api/admin/governance/settings', { signal })
 }
 
 export function updateGovernanceSettings(
@@ -27,8 +27,8 @@ export function updateGovernanceSettings(
   })
 }
 
-export function getGovernanceStatus(token: string) {
-  return apiFetch<{ status?: GovernanceStatus }>(token, '/api/admin/governance/status')
+export function getGovernanceStatus(token: string, signal?: AbortSignal) {
+  return apiFetch<{ status?: GovernanceStatus }>(token, '/api/admin/governance/status', { signal })
 }
 
 export function runRetentionCleanup(token: string) {
@@ -39,8 +39,8 @@ export function runRetentionCleanup(token: string) {
   )
 }
 
-export function listCleanupRules(token: string) {
-  return apiFetch<{ rules?: CleanupRule[] }>(token, '/api/admin/cleanup-rules')
+export function listCleanupRules(token: string, signal?: AbortSignal) {
+  return apiFetch<{ rules?: CleanupRule[] }>(token, '/api/admin/cleanup-rules', { signal })
 }
 
 export function createCleanupRule(token: string, payload: CleanupRulePayload) {

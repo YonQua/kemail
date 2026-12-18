@@ -1,8 +1,8 @@
 import { apiFetch } from './client'
 import type { GeneratedMailbox, ManagedDomain } from './types'
 
-export function listManagedDomains(token: string) {
-  return apiFetch<{ domains?: ManagedDomain[] }>(token, '/api/admin/domains')
+export function listManagedDomains(token: string, signal?: AbortSignal) {
+  return apiFetch<{ domains?: ManagedDomain[] }>(token, '/api/admin/domains', { signal })
 }
 
 export function syncManagedDomains(token: string) {

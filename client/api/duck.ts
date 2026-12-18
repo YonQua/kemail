@@ -70,7 +70,7 @@ export function duckApi(token: string) {
     return apiFetch<T>(token, '/api/admin/duck/' + action, { method: 'POST', body: JSON.stringify(body), signal })
   }
   return {
-    accounts: () => post<{ accounts: AccountUsage[] }>('list-accounts', {}),
+    accounts: (signal?: AbortSignal) => post<{ accounts: AccountUsage[] }>('list-accounts', {}, signal),
     save: (input: AccountInput) => post<{ account: DuckAccount }>('save-account', input),
     check: (duck_address: string) => post<{ account: DuckAccount }>('check-token', { duck_address }),
     remove: ({ duck_address, revision }: DuckAccount) =>

@@ -1,3 +1,4 @@
+import { replyHeaders } from './reply-headers.js'
 import { parseEmail } from './parser.js'
 import { compactDisplayText, normalizeText, stripHtml, truncateText } from '../shared/text.js'
 
@@ -27,7 +28,7 @@ export async function normalizeIncomingEmail(rawSource, fallbackSender, fallback
     text_body: textBody,
     html_body: htmlBody,
     raw_source: rawSource,
-    headers_json: JSON.stringify(headers),
+    headers_json: JSON.stringify(replyHeaders(headers, rawSource)),
     attachments_json: JSON.stringify(attachments),
     artifacts_json: JSON.stringify({ codes: extractCodes(parsed.subject, textBody) }),
     source_available: 1,

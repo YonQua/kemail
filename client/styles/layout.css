@@ -182,7 +182,22 @@
   color: var(--text-muted);
 }
 
+.nav-heading {
+  margin: 18px 10px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sidebar-nav > [role="group"] {
+  flex: none;
+  display: grid;
+  gap: 2px;
+}
+
 .sidebar-nav {
+  overflow-y: auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -193,13 +208,13 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 36px;
+  height: 38px;
   padding: 0 10px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
   text-align: left;
   transition: background 0.14s ease, color 0.14s ease;
@@ -398,3 +413,55 @@
     margin-left: auto;
   }
 }
+
+.nav-item:focus-visible { outline-offset: -2px; }
+.sidebar-nav .nav-system { margin-top: auto; padding-block: 12px; }
+.sidebar .compose-launch { min-height: 40px; }
+.workspace-page:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.workspace-switch {
+  display: flex;
+  gap: 6px;
+  padding: 14px 20px 10px;
+  width: min(100%, 1080px);
+  margin-inline: auto;
+}
+.workspace-switch button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 65%;
+  font: inherit;
+  font-size: 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  background: transparent;
+  padding: 9px 14px;
+  cursor: pointer;
+}
+.workspace-switch button:first-child, .workspace-switch svg { flex: none; }
+.workspace-switch span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.workspace-switch button:hover { background: var(--bg-hover); }
+.workspace-switch button[aria-pressed=true] {
+  color: var(--accent-text);
+  background: var(--bg-surface);
+  border-color: var(--border-subtle);
+  font-weight: 600;
+}
+@media (max-width: 760px) {
+  .workspace-switch { padding: 6px 10px; }
+  .workspace-switch button { padding: 8px 10px; }
+}
+
+.preferences.page-container { max-width: 800px; }
+.preferences .page-header { align-items: center; }
+.preferences h3 { font-size: 15px; margin: 8px 0 -8px; }
+.preferences .card { padding: 0 20px; }
+.preferences label { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 20px 0; cursor: pointer; font-size: 14px; }
+.preferences label + label { border-top: 1px solid var(--border-subtle); }
+.preferences small, .preferences p { display: block; margin-top: 8px; color: var(--text-secondary); font-size: 13px; line-height: 1.6; }
+.preferences input { appearance: none; flex: none; width: 40px; height: 24px; border-radius: 12px; background: var(--text-muted); padding: 3px; cursor: pointer; }
+.preferences input::before { content: ''; display: block; background: white; width: 18px; height: 18px; border-radius: 50%; }
+.preferences input:checked { background: var(--accent); }
+.preferences input:checked::before { transform: translateX(16px); }

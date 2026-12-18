@@ -1,3 +1,8 @@
+import { Preferences, usePreferences } from './Preferences'
+import { useSendingDomains } from './hooks/useSendingDomains'
+import { Composer, newDraft } from './features/sending/Composer'
+import { receiptLabel, type Draft } from './api/outbound'
+import { createPageCache, type PageCache } from './pageCache'
 import { useDuckIssue } from './features/duck/useDuckIssue'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Mail, RefreshCw } from 'lucide-react'
@@ -8,30 +13,33 @@ import {
   readStoredAuthToken,
 } from './api/client'
 import { listMessages } from './api/messages'
-import type { MailListResponse, MailQuery, Notice, TabId } from './api/types'
-import { AppShell } from './components/AppShell'
+import type { MailListResponse, MailQuery, Notice } from './api/types'
+import { AppShell, canAccess, type TabId } from './components/AppShell'
 import { AuthGate } from './components/AuthGate'
 import { PageSkeleton } from './components/ui'
 import { InboxPage } from './features/inbox/InboxPage'
 import type { PushStatus } from './hooks/useInboxPush'
 
-const DashboardPage = lazy(() =>
-  import('./features/dashboard/DashboardPage').then((m) => ({ default: m.DashboardPage }))
-)
-const DomainsPage = lazy(() =>
-  import('./features/domains/DomainsPage').then((m) => ({ default: m.DomainsPage }))
-)
-const GovernancePage = lazy(() =>
-  import('./features/governance/GovernancePage').then((m) => ({ default: m.GovernancePage }))
-)
-const DuckPage = lazy(() => import('./features/duck/DuckPage').then(m => ({ default: m.DuckPage })))
-const DocsPage = lazy(() =>
-  import('./features/docs/DocsPage').then((m) => ({ default: m.DocsPage }))
-)
+const loadOutbox = () => import('./features/sending/OutboxPage').then(m => ({ default: m.OutboxPage }))
+const loaders = {
+  sent: loadOutbox,
+  dashboard: () => import('./features/dashboard/DashboardPage').then(m => ({ default: m.DashboardPage })),
+  domains: () => import('./features/domains/DomainsPage').then(m => ({ default: m.DomainsPage })),
+  governance: () => import('./features/governance/GovernancePage').then(m => ({ default: m.GovernancePage })),
+  duck: () => import('./features/duck/DuckPage').then(m => ({ default: m.DuckPage })),
+  sending: () => import('./features/sending/SendingPage').then(m => ({ default: m.SendingPage })),
+  docs: () => import('./features/docs/DocsPage').then(m => ({ default: m.DocsPage })),
+}
+const OutboxPage = lazy(loaders.sent)
+const DashboardPage = lazy(loaders.dashboard)
+const DomainsPage = lazy(loaders.domains)
+const GovernancePage = lazy(loaders.governance)
+const DuckPage = lazy(loaders.duck)
+const SendingPage = lazy(loaders.sending)
+const DocsPage = lazy(loaders.docs)
 
 const THEME_STORAGE_KEY = 'kemail.console.theme'
 const TAB_STORAGE_KEY = 'kemail.console.tab'
-const VALID_TABS = new Set<TabId>(['inbox', 'dashboard', 'domains', 'governance', 'duck', 'docs'])
 
 function getInitialTheme(): 'light' | 'dark' {
   try {
@@ -46,7 +54,7 @@ function getInitialTheme(): 'light' | 'dark' {
 function getInitialTab(): TabId {
   try {
     const saved = window.sessionStorage.getItem(TAB_STORAGE_KEY) as TabId | null
-    if (saved && VALID_TABS.has(saved)) return saved
+    if (saved && canAccess(saved, true)) return saved
   } catch {
     // ignore
   }
@@ -58,7 +66,15 @@ function PageFallback() {
 }
 
 export function App() {
-  const [session, setSession] = useState<{ token: string; initialPage: MailListResponse } | null>(null)
+  const preferences = usePreferences()
+  const [composer, setComposer] = useState<{ draft: Draft; visible: boolean; title: string }>()
+  const writing = Boolean(composer?.visible)
+  const hideComposer = () => setComposer(current => current && { ...current, visible: false })
+  const setDraftTitle = useCallback((title: string) => {
+    setComposer(current => current && { ...current, title })
+  }, [])
+  const [outboundVersion, setOutboundVersion] = useState(0)
+  const [session, setSession] = useState<{ token: string; initialPage: MailListResponse; cache: PageCache; generation: number } | null>(null)
   const [authPhase, setAuthPhase] = useState<'restoring' | 'submitting' | 'idle'>('restoring')
   const [authError, setAuthError] = useState('')
 
@@ -92,6 +108,7 @@ export function App() {
   }, [activeTab])
 
   const notify = useCallback((message: string, tone: 'success' | 'error' = 'error') => {
+    if (session?.generation !== authGenRef.current) return
     const text = message.trim()
     if (!text) return
     const id = ++noticeIdRef.current
@@ -99,7 +116,7 @@ export function App() {
     setTimeout(() => {
       setNotices((prev) => prev.filter((item) => item.id !== id))
     }, 5000)
-  }, [])
+  }, [session])
 
   const duckIssuance = useDuckIssue(session?.token, notify)
   const { reset: resetDuckIssuance } = duckIssuance
@@ -122,9 +139,9 @@ export function App() {
         const data = await listMessages(trimmed, '/api/admin/messages?limit=50&sort=desc')
         if (gen !== authGenRef.current) return
         if (!data.permissions?.admin) {
-          setActiveTab((prev) => (prev === 'domains' || prev === 'governance' || prev === 'duck' ? 'inbox' : prev))
+          setActiveTab((prev) => (canAccess(prev, false) ? prev : 'inbox'))
         }
-        setSession({ token: trimmed, initialPage: data })
+        setSession({ token: trimmed, initialPage: data, cache: createPageCache(), generation: gen })
         if (!options.restore) {
           persistStoredAuthToken(trimmed)
         }
@@ -160,16 +177,22 @@ export function App() {
     }
   }, [performLogin, resetDuckIssuance])
 
+  const unsent = useRef(false)
   const handleLogout = () => {
+    if (unsent.current && !window.confirm('退出将丢失当前邮件内容，确定退出吗？')) return
     authGenRef.current += 1
     clearSessionStorage()
+    setComposer(undefined)
     setSession(null)
+    setPresetFilters(null)
     setActiveTab('inbox')
     setInboxPushStatus('disconnected')
     setDuckPushStatus('disconnected')
     setNotices([])
     setAuthError('')
   }
+
+  const sending = useSendingDomains(session?.initialPage.permissions?.admin ? session.token : undefined)
 
   if (!session) {
     if (authPhase === 'restoring') {
@@ -198,25 +221,43 @@ export function App() {
 
   const { token, initialPage } = session
   const canAdmin = Boolean(initialPage.permissions?.admin)
+  const domainsChanged = (data?: import('./api/resend').Settings) => {
+    if (session.generation !== authGenRef.current) return
+    if (data) sending.replace(data)
+    else sending.refresh()
+  }
+  const compose = (next?: Draft) => {
+    if (!canAdmin || session.generation !== authGenRef.current) return
+    if (composer && next && composer.draft.id !== next.id) notify('请先处理当前正在编辑的邮件')
+    setComposer(composer ? { ...composer, visible: true } : { draft: next ?? newDraft(), visible: true, title: '新邮件' })
+  }
   const openInboxForAddress = (address: string) => {
+    hideComposer()
     setPresetFilters({ to: address })
     setActiveTab('inbox')
   }
   return (
     <AppShell
       activeTab={activeTab}
+      writing={writing}
+      draftTitle={composer?.title}
+      onReturn={hideComposer}
       canAdmin={canAdmin}
-      pushStatus={activeTab === 'duck' ? duckPushStatus : activeTab === 'inbox' ? inboxPushStatus : 'disconnected'}
+      pushStatus={writing ? undefined : activeTab === 'duck' ? duckPushStatus : activeTab === 'inbox' ? inboxPushStatus : undefined}
       theme={theme}
       notices={notices}
+      onCompose={() => compose()}
+      onPreload={tab => { if (tab !== 'preferences' && tab !== 'inbox') void loaders[tab]().catch(() => {}) }}
       onSelectTab={(tab) => {
-        if ((tab === 'domains' || tab === 'governance' || tab === 'duck') && !canAdmin) return
+        if (!canAccess(tab, canAdmin)) return
+        hideComposer()
         setActiveTab(tab)
       }}
       onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
       onLogout={handleLogout}
       onDismissNotice={(id) => setNotices((prev) => prev.filter((item) => item.id !== id))}
     >
+      <div className="workspace-page" hidden={writing}>
       <div
         style={{
           display: activeTab === 'inbox' ? 'flex' : 'none',
@@ -225,9 +266,13 @@ export function App() {
         }}
       >
         <InboxPage
+          preferences={preferences.value}
+          selected={activeTab === 'inbox'}
+          sending={sending}
+          onCompose={(mail, forward) => compose(newDraft(mail, forward))}
           token={token}
           canAdmin={canAdmin}
-          active={activeTab === 'inbox'}
+          active={!writing && activeTab === 'inbox'}
           refreshNonce={inboxRefreshNonce}
           initialPage={initialPage}
           presetFilters={presetFilters}
@@ -240,8 +285,12 @@ export function App() {
 
       {activeTab !== 'inbox' && (
         <Suspense fallback={<PageFallback />}>
+          {activeTab === 'sent' && canAdmin && (
+            <OutboxPage visible={!writing} preferences={preferences.value} compose={compose} token={token} version={outboundVersion} notify={notify} />
+          )}
           {activeTab === 'dashboard' && (
             <DashboardPage
+              cache={session.cache.dashboard}
               token={token}
               canAdmin={canAdmin}
               theme={theme}
@@ -252,6 +301,8 @@ export function App() {
 
           {activeTab === 'domains' && canAdmin && (
             <DomainsPage
+              domainsChanged={domainsChanged}
+              cache={session.cache.domains}
               token={token}
               onOpenInboxForAddress={openInboxForAddress}
               onNotify={notify}
@@ -260,8 +311,10 @@ export function App() {
 
           {activeTab === 'governance' && canAdmin && (
             <GovernancePage
+              cache={session.cache.governance}
               token={token}
               onInboxChanged={() => {
+                if (session.generation !== authGenRef.current) return
                 setInboxRefreshNonce((n) => n + 1)
                 setStatsDirtyVersion((n) => n + 1)
               }}
@@ -270,15 +323,33 @@ export function App() {
           )}
 
           {activeTab === 'duck' && canAdmin && (
-            <DuckPage token={token} issuance={duckIssuance} onOpenInboxForAddress={openInboxForAddress}
+            <DuckPage visible={!writing} token={token} issuance={duckIssuance} onOpenInboxForAddress={openInboxForAddress}
               onNotify={notify} dirtyVersion={statsDirtyVersion} onPushStatusChange={setDuckPushStatus} />
           )}
 
+          {activeTab === 'sending' && canAdmin && (
+            <SendingPage visible={!writing} domainsChanged={domainsChanged} token={token} onNotify={notify} />
+          )}
+
+          {activeTab === 'preferences' && <Preferences {...preferences} />}
           {activeTab === 'docs' && (
-            <DocsPage token={token} canAdmin={canAdmin} onNotify={notify} />
+            <DocsPage cache={session.cache.docs} token={token} canAdmin={canAdmin} onNotify={notify} />
           )}
         </Suspense>
       )}
+      </div>
+      {canAdmin && composer && <Composer key={composer.draft.id} initial={composer.draft} unsent={unsent} token={token} sending={sending} visible={writing} onTitle={setDraftTitle}
+        changed={() => {
+          if (session.generation === authGenRef.current) setOutboundVersion(v => v + 1)
+        }}
+        close={result => {
+          if (session.generation !== authGenRef.current) return
+          setComposer(undefined)
+          if (result) {
+            setOutboundVersion(v => v + 1)
+            notify(receiptLabel(result), result.status === 'accepted' ? 'success' : 'error')
+          }
+        }} />}
     </AppShell>
   )
 }

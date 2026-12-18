@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import type { PageCache } from '../../pageCache'
+import { usePageRead, usePageReload } from '../../hooks/usePageRead'
+import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Play, Plus, RefreshCw } from 'lucide-react'
 import { ApiError, formatDateFull, formatDateShort } from '../../api/client'
 import {
@@ -13,12 +15,13 @@ import {
   updateGovernanceSettings,
 } from '../../api/governance'
 import type { CleanupRule, GovernanceSettings, GovernanceStatus } from '../../api/types'
-import { ConfirmDialog, SearchInput, useConfirmDialog } from '../../components/ui'
+import { PageSkeleton, ConfirmDialog, SearchInput, useConfirmDialog } from '../../components/ui'
 import { CleanupRuleDialog, EMPTY_RULE_DRAFT, type RuleDraft } from './CleanupRuleDialog'
 import { CleanupRulesView, formatRuleConditions } from './CleanupRulesView'
 import { RetentionPolicyCard } from './RetentionPolicyCard'
 
 interface GovernancePageProps {
+  cache: PageCache['governance']
   token: string
   onInboxChanged: () => void
   onNotify: (message: string, tone?: 'success' | 'error') => void
@@ -33,16 +36,16 @@ function getNextHourlyRunLabel(): string {
   return formatDateShort(next.toISOString())
 }
 
-export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePageProps) {
-  const [savedSettings, setSavedSettings] = useState<GovernanceSettings>({
-    retention_enabled: true,
-    retention_days: 3,
-  })
+export function GovernancePage({ cache, token, onInboxChanged, onNotify }: GovernancePageProps) {
+  const { begin: beginRead } = usePageRead()
+  const [savedSettings, setSavedSettings] = useState<GovernanceSettings | null>(null)
   const [draftEnabled, setDraftEnabled] = useState(true)
   const [daysInput, setDaysInput] = useState('3')
   const [status, setStatus] = useState<GovernanceStatus | null>(null)
   const [rules, setRules] = useState<CleanupRule[]>([])
-  const [loading, setLoading] = useState(false)
+  const [settingsReady, setSettingsReady] = useState(false)
+  const [rulesReady, setRulesReady] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [migrationRequired, setMigrationRequired] = useState(false)
   const [savingSettings, setSavingSettings] = useState(false)
   const [runningRetention, setRunningRetention] = useState(false)
@@ -53,59 +56,66 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
   const [ruleSearch, setRuleSearch] = useState('')
   const [ruleStatusFilter, setRuleStatusFilter] = useState<RuleStatusFilter>('all')
   const [editingDraft, setEditingDraft] = useState<RuleDraft | null>(null)
-  const requestIdRef = useRef(0)
-  const loadIdRef = useRef(0)
-  const initializedRef = useRef(false)
   const hasUnsavedRetentionRef = useRef(false)
   const { confirm, dialogProps } = useConfirmDialog()
 
   const loadGovernance = useCallback(
-    async (options: { syncDraft?: boolean } = {}) => {
-      const reqId = ++requestIdRef.current
-      const loadId = ++loadIdRef.current
+    async () => {
+      const signal = beginRead()
+      if (signal.aborted) return
+      setSettingsReady(false)
+      setRulesReady(false)
       setLoading(true)
       try {
-        const [settingsRes, statusRes, rulesRes] = await Promise.all([
-          getGovernanceSettings(token),
-          getGovernanceStatus(token),
-          listCleanupRules(token),
+        const [settingsRes, statusRes, rulesRes] = await Promise.allSettled([
+          getGovernanceSettings(token, signal),
+          getGovernanceStatus(token, signal),
+          listCleanupRules(token, signal),
         ])
-        if (reqId !== requestIdRef.current) return
-        if (settingsRes.settings) {
-          const nextSettings: GovernanceSettings = {
-            retention_enabled: Boolean(settingsRes.settings.retention_enabled),
-            retention_days: Number(settingsRes.settings.retention_days || 3),
-          }
-          setSavedSettings(nextSettings)
-          if (options.syncDraft || !initializedRef.current || !hasUnsavedRetentionRef.current) {
-            setDraftEnabled(nextSettings.retention_enabled)
-            setDaysInput(String(nextSettings.retention_days))
-          }
-          initializedRef.current = true
+        if (signal.aborted) return
+        setStatus(statusRes.status === 'fulfilled' ? statusRes.value.status ?? null : null)
+        if (rulesRes.status === 'fulfilled' && Array.isArray(rulesRes.value.rules)) {
+          setRules(rulesRes.value.rules)
+          setRulesReady(true)
         }
-        setStatus(statusRes.status || null)
-        setRules(rulesRes.rules || [])
+        if (settingsRes.status === 'rejected') throw settingsRes.reason
+        const settings = settingsRes.value.settings
+        if (!settings || ![true, false, 0, 1].includes(settings.retention_enabled) ||
+            !Number.isInteger(settings.retention_days) || settings.retention_days < 1 || settings.retention_days > 365) {
+          throw new Error('Invalid retention settings')
+        }
+        const nextSettings: GovernanceSettings = {
+          retention_enabled: Boolean(settings.retention_enabled),
+          retention_days: settings.retention_days,
+        }
+        setSettingsReady(true)
+        setSavedSettings(nextSettings)
+        if (!hasUnsavedRetentionRef.current) {
+          setDraftEnabled(nextSettings.retention_enabled)
+          setDaysInput(String(nextSettings.retention_days))
+        }
+        if (rulesRes.status === 'rejected') throw rulesRes.reason
+        if (!Array.isArray(rulesRes.value.rules)) throw new Error('Invalid rules')
+        if (statusRes.status === 'rejected') onNotify('清理统计暂不可用', 'error')
         setMigrationRequired(false)
       } catch (error) {
-        if (reqId !== requestIdRef.current) return
+        if (signal.aborted) return
         const isMig =
           (error instanceof ApiError && error.code === 'GOVERNANCE_MIGRATION_REQUIRED') ||
           String((error as Error)?.message || '').includes('Governance tables missing')
         setMigrationRequired(isMig)
         onNotify(
-          isMig ? '邮件治理表尚未迁移，请先执行 D1 建表 SQL' : '治理数据加载失败',
+          isMig ? '邮件治理表尚未迁移，请按 README 核对 D1 初始化或升级步骤' : '治理数据加载失败',
           'error'
         )
       } finally {
-        if (loadId === loadIdRef.current) setLoading(false)
+        if (!signal.aborted) setLoading(false)
       }
     },
-    [onNotify, token]
+    [beginRead, onNotify, token]
   )
 
-  useEffect(() => {
-    void loadGovernance()
-  }, [loadGovernance])
+  const invalidate = usePageReload(cache, loadGovernance)
 
   const enabledRulesCount = useMemo(
     () => rules.filter((r) => Boolean(r.enabled)).length,
@@ -139,18 +149,19 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
     Number.isInteger(parsedDays) &&
     parsedDays >= 1 &&
     parsedDays <= 365
-  const hasUnsavedRetention =
+  const hasUnsavedRetention = !!savedSettings && (
     draftEnabled !== savedSettings.retention_enabled ||
     String(savedSettings.retention_days) !== daysInput.trim()
+  )
   hasUnsavedRetentionRef.current = hasUnsavedRetention
 
   const handleSaveSettings = async (event: FormEvent) => {
     event.preventDefault()
+    if (!savedSettings || savingSettings || runningRetention) return
     if (!isDaysValid) {
       onNotify('保留天数须为 1 ~ 365 之间的整数', 'error')
       return
     }
-    requestIdRef.current += 1
     setSavingSettings(true)
     try {
       const payload = { retention_enabled: draftEnabled, retention_days: parsedDays }
@@ -159,7 +170,7 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
       setDraftEnabled(payload.retention_enabled)
       setDaysInput(String(parsedDays))
       onNotify('自动保留策略已保存', 'success')
-      await loadGovernance({ syncDraft: true })
+      invalidate()
     } catch (err) {
       onNotify(`保存失败: ${(err as Error).message}`, 'error')
     } finally {
@@ -168,6 +179,7 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
   }
 
   const handleRunRetention = () => {
+    if (!savedSettings || savingSettings) return
     const unsavedHint = hasUnsavedRetention
       ? '（注意：表单中的未保存修改不会生效，本次将按已保存的策略执行）'
       : ''
@@ -179,6 +191,13 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
       onConfirm: async () => {
         setRunningRetention(true)
         try {
+          const { settings } = await getGovernanceSettings(token)
+          if (!settings || settings.retention_days !== savedSettings.retention_days ||
+              Boolean(settings.retention_enabled) !== savedSettings.retention_enabled) {
+            invalidate()
+            onNotify('保留策略已变化，请核对后重新执行', 'error')
+            return
+          }
           const data = await runRetentionCleanup(token)
           const deleted = data.result?.deleted_count || 0
           onNotify(
@@ -188,7 +207,7 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
             'success'
           )
           onInboxChanged()
-          await loadGovernance()
+          invalidate()
         } catch (err) {
           onNotify(`执行失败: ${(err as Error).message}`, 'error')
         } finally {
@@ -207,6 +226,12 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
       onConfirm: async () => {
         setRunningAllRules(true)
         try {
+          const latest = await listCleanupRules(token)
+          if (JSON.stringify(latest.rules) !== JSON.stringify(rules)) {
+            invalidate()
+            onNotify('清理规则已变化，请核对后重新执行', 'error')
+            return
+          }
           const data = await runAllCleanupRules(token)
           const deleted = data.result?.deleted_count || 0
           onNotify(
@@ -216,7 +241,7 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
             'success'
           )
           onInboxChanged()
-          await loadGovernance()
+          invalidate()
         } catch (err) {
           onNotify(`执行失败: ${(err as Error).message}`, 'error')
         } finally {
@@ -245,7 +270,7 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
             'success'
           )
           onInboxChanged()
-          await loadGovernance()
+          invalidate()
         } catch (err) {
           onNotify(`规则执行失败: ${(err as Error).message}`, 'error')
         } finally {
@@ -258,10 +283,9 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
   const handleToggleRule = async (rule: CleanupRule) => {
     if (togglingRuleIds[rule.id]) return
     const nextEnabled = !rule.enabled
-    requestIdRef.current += 1
     setTogglingRuleIds((prev) => ({ ...prev, [rule.id]: true }))
     try {
-      await updateCleanupRule(token, rule.id, {
+      const result = await updateCleanupRule(token, rule.id, {
         name: rule.name,
         enabled: nextEnabled,
         recipient: rule.recipient || '',
@@ -269,9 +293,9 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
         subject_contains: rule.subject_contains || '',
         note: rule.note || '',
       })
-      setRules((prev) =>
-        prev.map((item) => (item.id === rule.id ? { ...item, enabled: nextEnabled ? 1 : 0 } : item))
-      )
+      const updated = result.rule
+      if (updated) setRules(current => current.map(item => item.id === rule.id ? updated : item))
+      invalidate()
       onNotify(`规则「${rule.name}」已${nextEnabled ? '启用' : '停用'}`, 'success')
     } catch (err) {
       onNotify(`状态更新失败: ${(err as Error).message}`, 'error')
@@ -290,7 +314,7 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
         try {
           await deleteCleanupRule(token, rule.id)
           onNotify('规则已删除', 'success')
-          await loadGovernance()
+          invalidate()
         } catch (err) {
           onNotify(`删除失败: ${(err as Error).message}`, 'error')
         }
@@ -314,14 +338,16 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
     () => getNextHourlyRunLabel(),
     [status?.retention?.last_run_at]
   )
-  const isBusyAction = runningRetention || runningAllRules || savingSettings
+  const isBusyAction = runningRetention || runningAllRules || savingSettings ||
+    Object.values(togglingRuleIds).some(Boolean) || Object.values(runningRuleIds).some(Boolean)
+  const rulesLocked = isBusyAction || loading || !rulesReady
 
   return (
     <div className="page-scroll">
       <div className="page-container">
         <div className="page-header">
           <div>
-            <h2>邮件治理</h2>
+            <h2>邮件清理</h2>
             <p>配置全局自动保留天数与自定义批量清理规则，定时任务按小时自动执行。</p>
           </div>
           <div className="page-actions">
@@ -337,7 +363,7 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
             <button
               type="button"
               className="btn btn-primary"
-              disabled={migrationRequired}
+              disabled={migrationRequired || !savedSettings || rulesLocked}
               onClick={() => setEditingDraft(EMPTY_RULE_DRAFT)}
             >
               <Plus size={14} />
@@ -349,26 +375,30 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
         {migrationRequired ? (
           <div className="card">
             <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
-              邮件治理相关表尚未初始化，请按 README 中的 D1 迁移文档建表后刷新。
+              邮件治理相关表尚未初始化，请按 README 核对 D1 初始化或升级步骤
             </p>
           </div>
+        ) : !savedSettings ? (
+          loading ? <PageSkeleton /> : <div className="card" role="alert">无法读取清理配置，请点击刷新重试。</div>
         ) : (
           <>
-            <RetentionPolicyCard
-              draftEnabled={draftEnabled}
-              savedEnabled={savedSettings.retention_enabled}
-              daysInput={daysInput}
-              isDaysValid={isDaysValid}
-              savingSettings={savingSettings}
-              runningRetention={runningRetention}
-              runningAllRules={runningAllRules}
-              status={status}
-              nextHourlyRun={nextHourlyRun}
-              onDraftEnabledChange={setDraftEnabled}
-              onDaysInputChange={setDaysInput}
-              onSubmit={handleSaveSettings}
-              onRunRetention={handleRunRetention}
-            />
+            <fieldset className="gov-controls" disabled={!settingsReady || isBusyAction}>
+              <RetentionPolicyCard
+                draftEnabled={draftEnabled}
+                savedEnabled={savedSettings.retention_enabled}
+                daysInput={daysInput}
+                isDaysValid={isDaysValid}
+                savingSettings={savingSettings}
+                runningRetention={runningRetention}
+                runningAllRules={runningAllRules}
+                status={status}
+                nextHourlyRun={nextHourlyRun}
+                onDraftEnabledChange={setDraftEnabled}
+                onDaysInputChange={setDaysInput}
+                onSubmit={handleSaveSettings}
+                onRunRetention={handleRunRetention}
+              />
+            </fieldset>
 
             <div className="gov-rules-header">
               <div className="gov-rules-title-row">
@@ -388,7 +418,7 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
                   type="button"
                   className="btn btn-sm"
                   onClick={handleRunAllRules}
-                  disabled={runningAllRules || runningRetention || enabledRulesCount === 0}
+                  disabled={rulesLocked || enabledRulesCount === 0}
                   title={enabledRulesCount === 0 ? '当前没有已启用的清理规则' : undefined}
                 >
                   <Play size={13} />
@@ -440,22 +470,25 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
               )}
             </div>
 
-            <CleanupRulesView
-              rules={filteredRules}
-              totalRulesCount={rules.length}
-              loading={loading}
-              runningAllRules={runningAllRules}
-              runningRuleIds={runningRuleIds}
-              togglingRuleIds={togglingRuleIds}
-              onRunRule={handleRunSingleRule}
-              onEditRule={openEditRule}
-              onToggleRule={(rule) => void handleToggleRule(rule)}
-              onDeleteRule={handleDeleteRule}
-              onClearFilters={() => {
-                setRuleSearch('')
-                setRuleStatusFilter('all')
-              }}
-            />
+            {!loading && !rulesReady && <div role="alert">规则列表未确认，请刷新后再操作。</div>}
+            <fieldset className="gov-controls" disabled={rulesLocked}>
+              <CleanupRulesView
+                rules={filteredRules}
+                totalRulesCount={rules.length}
+                loading={loading}
+                runningAllRules={runningAllRules}
+                runningRuleIds={runningRuleIds}
+                togglingRuleIds={togglingRuleIds}
+                onRunRule={handleRunSingleRule}
+                onEditRule={openEditRule}
+                onToggleRule={(rule) => void handleToggleRule(rule)}
+                onDeleteRule={handleDeleteRule}
+                onClearFilters={() => {
+                  setRuleSearch('')
+                  setRuleStatusFilter('all')
+                }}
+              />
+            </fieldset>
           </>
         )}
 
@@ -466,7 +499,7 @@ export function GovernancePage({ token, onInboxChanged, onNotify }: GovernancePa
             onSaved={async (isEdit) => {
               setEditingDraft(null)
               onNotify(isEdit ? '规则已更新' : '规则已创建', 'success')
-              await loadGovernance()
+              invalidate()
             }}
             onClose={() => setEditingDraft(null)}
             onNotify={onNotify}

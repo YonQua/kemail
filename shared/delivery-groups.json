@@ -1,0 +1,5 @@
+{
+  "pending": ["sending", "accepted", "sent", "delivery_delayed"],
+  "delivered": ["delivered", "opened", "clicked"],
+  "failed": ["failed", "bounced", "suppressed", "complained"]
+}

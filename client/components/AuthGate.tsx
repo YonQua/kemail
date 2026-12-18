@@ -25,7 +25,7 @@ export function AuthGate({ loading, error, onLogin }: AuthGateProps) {
           </div>
           <div>
             <h1>kemail 控制台</h1>
-            <p>输入只读或管理员 API Key 进入工作台</p>
+            <p>输入只读或管理员 API Key 进入控制台</p>
           </div>
         </div>
 

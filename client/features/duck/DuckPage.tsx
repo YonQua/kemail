@@ -1,3 +1,4 @@
+import { usePageRead } from '../../hooks/usePageRead'
 import { ApiError } from '../../api/client'
 import type { DuckIssueSession } from './useDuckIssue'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -15,6 +16,7 @@ import { DuckOperationDialog, statusLabels } from './DuckOperationDialog'
 import './duck.css'
 
 interface Props {
+  visible: boolean
   token: string
   issuance: DuckIssueSession
   dirtyVersion: number
@@ -26,7 +28,8 @@ interface Props {
 const tabs = ['我的别名', '账号管理'] as const
 type View = 'aliases' | 'accounts' | 'log' | 'review'
 
-export function DuckPage({ token, issuance, dirtyVersion, onPushStatusChange, onOpenInboxForAddress, onNotify }: Props) {
+export function DuckPage({ visible, token, issuance, dirtyVersion, onPushStatusChange, onOpenInboxForAddress, onNotify }: Props) {
+  const { begin: beginRead } = usePageRead()
   const api = useMemo(() => duckApi(token), [token])
   const [accounts, setAccounts] = useState<AccountUsage[]>([])
   const [view, setView] = useState<View>('aliases')
@@ -39,25 +42,26 @@ export function DuckPage({ token, issuance, dirtyVersion, onPushStatusChange, on
   const [editor, setEditor] = useState<AccountUsage | null>()
   const [operation, setOperation] = useState('')
   const [version, setVersion] = useState(0)
-  const generation = useRef(0)
   const refreshAccounts = useCallback(async () => {
-    const request = ++generation.current
+    const signal = beginRead()
+    if (signal.aborted) return
     setLoading(true)
     try {
-      const data = await api.accounts()
-      if (request !== generation.current) return
+      const data = await api.accounts(signal)
+      if (signal.aborted) return
       setAccounts(data.accounts)
       setAccountsLoaded(true)
       setError('')
     } catch (e) {
-      if (request === generation.current) {
+      if (!signal.aborted) {
         setError(e instanceof ApiError && e.code === 'PERSISTENCE_FAILED' ? '请重试' : duckError(e))
       }
     } finally {
-      if (request === generation.current) setLoading(false)
+      if (!signal.aborted) setLoading(false)
     }
-  }, [api])
+  }, [api, beginRead])
   useEffect(() => {
+    if (!visible) return
     const now = Date.now()
     const midnight = new Date(now)
     midnight.setUTCHours(24, 0, 0, 0)
@@ -67,18 +71,18 @@ export function DuckPage({ token, issuance, dirtyVersion, onPushStatusChange, on
       .filter(time => time > now))
     const timer = setTimeout(() => void refreshAccounts(), expires - now + 50)
     return () => clearTimeout(timer)
-  }, [accounts, refreshAccounts])
+  }, [visible, accounts, refreshAccounts])
   const refresh = useCallback(() => {
     setVersion(v => v + 1)
     return refreshAccounts()
   }, [refreshAccounts])
-  useEffect(() => { void refresh() }, [refresh, issuance.version])
+  useEffect(() => { if (visible) void refresh() }, [visible, refresh, issuance.version])
   const refreshMail = async () => {
     if (view === 'aliases') setVersion(v => v + 1)
   }
   useEffect(() => () => onPushStatusChange('disconnected'), [onPushStatusChange])
   useInboxSync({
-    active: true,
+    active: visible,
     token,
     refreshNonce: dirtyVersion,
     onBackgroundRefresh: arrivalsOnly => arrivalsOnly === undefined ? refresh() : refreshMail(),
@@ -123,7 +127,7 @@ export function DuckPage({ token, issuance, dirtyVersion, onPushStatusChange, on
       {view === 'accounts' ? accountStatus !== 'ready' ? (accountStatus === 'loading' ? <PageSkeleton /> : null) :
         <DuckAccountList accounts={accounts} api={api} edit={setEditor} inbox={onOpenInboxForAddress}
           aliases={address => show('aliases', address)} unresolved={address => show('review', address)} refresh={refresh} notify={onNotify} />
-        : <History key={view} api={api} accounts={accounts} view={view} version={version}
+        : <History visible={visible} key={view} api={api} accounts={accounts} view={view} version={version}
           owner={owner} setOwner={setOwner} refreshAccounts={refreshAccounts} inbox={onOpenInboxForAddress} inspect={setOperation} />}
       {editor !== undefined && <DuckAccountDialog api={api} account={editor} close={() => setEditor(undefined)}
         saved={() => {
@@ -139,6 +143,7 @@ export function DuckPage({ token, issuance, dirtyVersion, onPushStatusChange, on
 }
 
 interface HistoryProps {
+  visible: boolean
   api: DuckApi
   accounts: AccountUsage[]
   view: Exclude<View, 'accounts'>
@@ -150,7 +155,7 @@ interface HistoryProps {
   inspect: (id: string) => void
 }
 
-function History({ api, accounts, view, version, owner, setOwner, refreshAccounts, inbox, inspect }: HistoryProps) {
+function History({ visible, api, accounts, view, version, owner, setOwner, refreshAccounts, inbox, inspect }: HistoryProps) {
   const requests = view !== 'aliases'
   const [search, setSearch] = useState('')
   const [day, setDay] = useState('')
@@ -185,17 +190,19 @@ function History({ api, accounts, view, version, owner, setOwner, refreshAccount
     }
   }, [api, query])
   useEffect(() => {
+    if (!visible) return
     setLoading(true)
     const timer = setTimeout(() => void load(), search ? 240 : 0)
     return () => { clearTimeout(timer); activeRequest.current?.abort() }
-  }, [load, search, version])
+  }, [visible, load, search, version])
   useEffect(() => {
+    if (!visible) return
     const pending = rows.filter(item => item.status === 'pending')
     if (!pending.length) return
     const deadline = Math.min(...pending.map(item => Date.parse(item.created_at))) + 60000
     const timer = setTimeout(() => void load(), Math.max(1000, deadline - Date.now()))
     return () => clearTimeout(timer)
-  }, [rows, load])
+  }, [visible, rows, load])
   const statuses: DuckOperation['status'][] = view === 'aliases' ? ['succeeded', 'imported']
     : view === 'review' ? ['unknown', 'pending'] : ['unknown', 'pending', 'succeeded', 'failed', 'unrecoverable']
   return <>

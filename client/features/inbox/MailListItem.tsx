@@ -1,3 +1,4 @@
+import { MailItemBody } from '../../components/MailWorkspace'
 import { memo, useMemo } from 'react'
 import { extractDisplayName, formatDateShort } from '../../api/client'
 import type { MailSummary } from '../../api/types'
@@ -79,16 +80,12 @@ export const MailListItem = memo(function MailListItem({
         {unread && <span className="unread-dot" title="未读" />}
       </div>
 
-      <div className="mail-card-body">
-        <div className="mail-card-top">
-          <span className="mail-sender">{senderLabel}</span>
-          <span className="mail-time tabular">
-            {unread && <span className="unread-pill">未读</span>}
-            <span>{formatDateShort(mail.received_at)}</span>
-          </span>
-        </div>
-        <div className="mail-subject">{mail.subject || '无主题'}</div>
-        <div className="mail-preview">{previewText}</div>
+      <MailItemBody address={senderLabel} subject={mail.subject} preview={previewText} time={
+        <span className="mail-time tabular">
+          {unread && <span className="unread-pill">未读</span>}
+          <span>{formatDateShort(mail.received_at)}</span>
+        </span>
+      }>
         {mailTags.length > 0 && (
           <div className="mail-card-tags">
             {mailTags.map((tag) => (
@@ -102,7 +99,7 @@ export const MailListItem = memo(function MailListItem({
             ))}
           </div>
         )}
-      </div>
+      </MailItemBody>
     </div>
   )
 })

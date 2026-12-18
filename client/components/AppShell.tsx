@@ -9,19 +9,53 @@ import {
   Mail,
   Menu,
   Moon,
+  SquarePen, Send,
+  SlidersHorizontal,
   ShieldCheck,
-  Sun,
+  Settings, Sun,
   X,
 } from 'lucide-react'
-import type { Notice, TabId } from '../api/types'
+import type { Notice } from '../api/types'
 import type { PushStatus } from '../hooks/useInboxPush'
 
+type NavItem = { id: string; label: string; icon: ReactNode; adminOnly?: boolean }
+const groups = [
+  { label: '邮件', items: [
+    { id: 'inbox', label: '收件箱', icon: <Inbox size={17} /> },
+    { id: 'sent', label: '已发送', icon: <Send size={17} />, adminOnly: true },
+  ] },
+  { label: '邮箱管理', items: [
+    { id: 'domains', label: '域名管理', icon: <Globe size={17} />, adminOnly: true },
+    { id: 'duck', label: 'Duck 别名', icon: <AtSign size={17} />, adminOnly: true },
+    { id: 'sending', label: '发信设置', icon: <SlidersHorizontal size={17} />, adminOnly: true },
+  ] },
+  { label: '数据与治理', items: [
+    { id: 'dashboard', label: '数据报表', icon: <BarChart3 size={17} /> },
+    { id: 'governance', label: '邮件清理', icon: <ShieldCheck size={17} />, adminOnly: true },
+  ] },
+  { label: '系统', items: [
+    { id: 'preferences', label: '总设置', icon: <Settings size={17} /> },
+    { id: 'docs', label: '接口文档', icon: <BookOpen size={17} /> },
+  ] },
+] as const satisfies readonly { label: string; items: readonly NavItem[] }[]
+export type TabId = typeof groups[number]['items'][number]['id']
+const navigation = new Map<string, NavItem>(groups.flatMap(group => group.items.map(item => [item.id, item] as const)))
+export function canAccess(tab: TabId, admin: boolean) {
+  const item = navigation.get(tab)
+  return Boolean(item && (admin || !item.adminOnly))
+}
+
 interface AppShellProps {
+  writing: boolean
+  draftTitle?: string
+  onReturn: () => void
   activeTab: TabId
   canAdmin: boolean
-  pushStatus: PushStatus
+  pushStatus?: PushStatus
   theme: 'light' | 'dark'
   notices: Notice[]
+  onCompose: () => void
+  onPreload: (tab: TabId) => void
   onSelectTab: (tab: TabId) => void
   onToggleTheme: () => void
   onLogout: () => void
@@ -37,11 +71,14 @@ const PUSH_LABELS: Record<PushStatus, string> = {
 }
 
 export function AppShell({
+  writing, draftTitle, onReturn,
   activeTab,
   canAdmin,
   pushStatus,
   theme,
   notices,
+  onCompose,
+  onPreload,
   onSelectTab,
   onToggleTheme,
   onLogout,
@@ -53,18 +90,7 @@ export function AppShell({
   const menuCloseRef = useRef<HTMLButtonElement | null>(null)
   const prevMenuOpenRef = useRef(false)
 
-  const navItems: Array<{ id: TabId; label: string; icon: ReactNode; adminOnly?: boolean }> = [
-    { id: 'inbox', label: '收件箱', icon: <Inbox size={16} /> },
-    { id: 'dashboard', label: '数据看板', icon: <BarChart3 size={16} /> },
-    { id: 'domains', label: '域名池', icon: <Globe size={16} />, adminOnly: true },
-    { id: 'duck', label: 'Duck 邮箱', icon: <AtSign size={16} />, adminOnly: true },
-    { id: 'governance', label: '邮件治理', icon: <ShieldCheck size={16} />, adminOnly: true },
-    { id: 'docs', label: '文档中心', icon: <BookOpen size={16} /> },
-  ]
-
-  const visibleNavItems = navItems.filter((item) => !item.adminOnly || canAdmin)
-  const activeLabel = visibleNavItems.find((item) => item.id === activeTab)?.label || 'kemail'
-
+  const activeLabel = navigation.get(activeTab)?.label || 'kemail'
   useEffect(() => {
     const wasOpen = prevMenuOpenRef.current
     prevMenuOpenRef.current = mobileMenuOpen
@@ -77,8 +103,14 @@ export function AppShell({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setMobileMenuOpen(false)
     }
+    const desktop = matchMedia('(min-width: 961px)')
+    const close = () => setMobileMenuOpen(false)
+    desktop.addEventListener('change', close)
     document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
+    return () => {
+      desktop.removeEventListener('change', close)
+      document.removeEventListener('keydown', onKeyDown)
+    }
   }, [mobileMenuOpen])
 
   const handleSelectNav = (tab: TabId) => {
@@ -88,7 +120,7 @@ export function AppShell({
 
   return (
     <div className="app-shell">
-      <header className="mobile-topbar">
+      <header className="mobile-topbar" inert={mobileMenuOpen}>
         <div className="mobile-topbar-left">
           <button
             ref={menuTriggerRef}
@@ -103,15 +135,15 @@ export function AppShell({
           <div className="brand-mark mobile-brand-mark" aria-hidden="true">
             <Mail size={14} />
           </div>
-          <span className="mobile-topbar-title">{activeLabel}</span>
+          <span className="mobile-topbar-title">{writing ? '写邮件' : activeLabel}</span>
         </div>
 
         <div className="mobile-topbar-right">
-          <span
+          {pushStatus && <span
             className={`status-dot ${pushStatus}`}
             title={PUSH_LABELS[pushStatus]}
             aria-label={PUSH_LABELS[pushStatus]}
-          />
+          />}
           <button
             type="button"
             className="btn btn-ghost btn-icon"
@@ -142,7 +174,7 @@ export function AppShell({
           </div>
           <div className="sidebar-brand-text">
             <div className="sidebar-brand-title">kemail</div>
-            <div className="sidebar-brand-role">{canAdmin ? '管理员会话' : '只读会话'}</div>
+            <div className="sidebar-brand-role">{canAdmin ? '管理员' : '只读'}</div>
           </div>
           <button
             ref={menuCloseRef}
@@ -155,26 +187,39 @@ export function AppShell({
           </button>
         </div>
 
+        {canAdmin && <button className="btn btn-primary compose-launch" onClick={() => {
+          setMobileMenuOpen(false)
+          onCompose()
+        }}><SquarePen size={16} /> {draftTitle ? '继续编辑' : '写邮件'}</button>}
         <nav className="sidebar-nav">
-          {visibleNavItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`nav-item${activeTab === item.id ? ' active' : ''}`}
-              onClick={() => handleSelectNav(item.id)}
-              aria-current={activeTab === item.id ? 'page' : undefined}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          ))}
+          {groups.map(({ label, items }) => {
+            const visible = items.filter(item => canAccess(item.id, canAdmin))
+            if (!visible.length) return null
+            return <div role="group" className={label === '系统' ? 'nav-system' : undefined} aria-label={label} key={label}>
+              {canAdmin && <div className="nav-heading">{label}</div>}
+              {visible.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`nav-item${!writing && activeTab === item.id ? ' active' : ''}`}
+                  onMouseEnter={() => onPreload(item.id)}
+                  onFocus={() => onPreload(item.id)}
+                  onClick={() => handleSelectNav(item.id)}
+                  aria-current={!writing && activeTab === item.id ? 'page' : undefined}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </div>
+          })}
         </nav>
 
         <div className="sidebar-footer">
-          <div className="push-pill" title="收件箱新邮件通知通道状态">
+          {pushStatus && <div className="push-pill" title="收件箱新邮件通知通道状态">
             <span className={`status-dot ${pushStatus}`} aria-hidden="true" />
             <span>{PUSH_LABELS[pushStatus]}</span>
-          </div>
+          </div>}
 
           <div className="sidebar-actions">
             <button
@@ -204,7 +249,15 @@ export function AppShell({
         </div>
       </aside>
 
-      <main className="main-stage">{children}</main>
+      <main className="main-stage" inert={mobileMenuOpen}>
+        {draftTitle && <div className="workspace-switch" role="group" aria-label="切换工作区">
+          <button aria-pressed={!writing} onClick={onReturn}>{activeLabel}</button>
+          <button aria-pressed={writing} onClick={onCompose}>
+            <SquarePen size={15} /><span>{draftTitle}</span>
+          </button>
+        </div>}
+        {children}
+      </main>
 
       {notices.length > 0 && (
         <div className="toast-stack" aria-live="polite">

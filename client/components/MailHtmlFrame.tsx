@@ -55,7 +55,7 @@ function buildSafeHtmlDocument(htmlStr: string, allowRemoteMedia: boolean): stri
 
   const imgSrc = allowRemoteMedia ? 'https: data: cid:' : 'data: cid:'
   const csp =
-    `default-src 'none'; script-src 'none'; img-src ${imgSrc}; style-src 'unsafe-inline'; font-src 'none'; connect-src 'none'; media-src ${imgSrc}; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`
+    `default-src 'none'; script-src 'none'; img-src ${imgSrc}; style-src 'unsafe-inline'; font-src 'none'; connect-src 'none'; media-src data: cid:; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`
 
   return [
     '<!DOCTYPE html>',

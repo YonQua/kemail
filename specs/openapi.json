@@ -1140,6 +1140,601 @@
         "description": "停用后不再转发新邮件。结果未知时先重新查询状态。"
       }
     },
+    "/api/admin/outbound": {
+      "get": {
+        "tags": [
+          "admin-resend"
+        ],
+        "summary": "查询已发送、草稿箱或单封邮件",
+        "operationId": "outboundGet",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "列表返回 messages（含 preview）、more、next_cursor。view=domains 返回 domains。id 查询返回 message。"
+          },
+          "400": {
+            "description": "请求参数无效"
+          },
+          "404": {
+            "description": "指定邮件不存在"
+          },
+          "500": {
+            "description": "数据操作失败"
+          },
+          "503": {
+            "description": "数据库结构未就绪"
+          }
+        },
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "folder",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "sent",
+                "drafts"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "domains"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 30
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "delivered",
+                "failed",
+                "unknown"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "sort",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "start",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "admin-resend"
+        ],
+        "summary": "保存草稿，新增时传入版本 0，成功后返回版本 1",
+        "operationId": "outboundPut",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作完成，发送时请检查 status 和 failure"
+          },
+          "400": {
+            "description": "请求参数无效"
+          },
+          "409": {
+            "description": "版本冲突或发信账号不可用"
+          },
+          "500": {
+            "description": "数据操作失败"
+          },
+          "503": {
+            "description": "数据库结构未就绪"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "sender": {
+                    "type": "string"
+                  },
+                  "recipient": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  },
+                  "html_body": {
+                    "type": ["string", "null"],
+                    "maxLength": 400000,
+                    "description": "可选的受限富文本正文，body 仍提供纯文本版本"
+                  },
+                  "reply_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision",
+                  "sender",
+                  "recipient",
+                  "subject",
+                  "body"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin-resend"
+        ],
+        "summary": "直接发送邮件、发送旧草稿或查询投递状态",
+        "operationId": "outboundPost",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作完成，发送时请检查 status 和 failure"
+          },
+          "400": {
+            "description": "请求参数无效"
+          },
+          "409": {
+            "description": "版本冲突或发信账号不可用"
+          },
+          "500": {
+            "description": "数据操作失败"
+          },
+          "502": {
+            "description": "上游服务请求失败"
+          },
+          "503": {
+            "description": "数据库结构未就绪，或投递结果无法确认"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "sender": {
+                    "type": "string"
+                  },
+                  "recipient": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  },
+                  "body": {
+                    "type": "string"
+                  },
+                  "html_body": {
+                    "type": ["string", "null"],
+                    "maxLength": 400000,
+                    "description": "可选的受限富文本正文，body 仍提供纯文本版本"
+                  },
+                  "reply_id": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "deliver",
+                      "send",
+                      "status"
+                    ]
+                  }
+                },
+                "oneOf": [
+                  {
+                    "properties": { "action": { "enum": ["deliver"] }, "revision": { "enum": [0] } },
+                    "required": ["sender", "recipient", "subject", "body"]
+                  },
+                  { "properties": { "action": { "enum": ["send", "status"] } } }
+                ],
+                "required": [
+                  "id",
+                  "revision",
+                  "action"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin-resend"
+        ],
+        "summary": "删除指定版本的草稿",
+        "operationId": "outboundDelete",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作完成，发送时请检查 status 和 failure"
+          },
+          "400": {
+            "description": "请求参数无效"
+          },
+          "409": {
+            "description": "版本冲突或发信账号不可用"
+          },
+          "500": {
+            "description": "数据操作失败"
+          },
+          "503": {
+            "description": "数据库结构未就绪"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/resend/accounts": {
+      "get": {
+        "tags": [
+          "admin-resend"
+        ],
+        "summary": "查看账号 inventory、归属 owned、暂停 paused、可发信 domains 及同步错误 sync_error",
+        "operationId": "resendListAccounts",
+        "parameters": [
+          { "name": "includeRejected", "in": "query", "schema": { "type": "string", "enum": ["1"] }, "description": "附带已被 Resend 拒绝的免费公共域名列表 unsupported" }
+        ],
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "500": {
+            "description": "数据操作失败"
+          },
+          "503": {
+            "description": "数据库结构未就绪"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin-resend"
+        ],
+        "summary": "管理 Resend 账号、发信域名 DNS 和验证状态",
+        "operationId": "resendSaveAccounts",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "400": {
+            "description": "请求参数无效"
+          },
+          "409": {
+            "description": "账号版本或绑定冲突"
+          },
+          "429": {
+            "description": "上游请求受限"
+          },
+          "500": {
+            "description": "数据操作失败"
+          },
+          "502": {
+            "description": "上游服务请求失败"
+          },
+          "503": {
+            "description": "数据库结构未就绪"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  { "type": "object", "required": ["action"], "properties": { "action": { "const": "sync" } }, "description": "同步已启用账号并自动绑定，返回账号列表。" },
+                  { "type": "object", "required": ["action","id","revision","domain","paused"], "properties": {
+                    "action": { "const": "pause" }, "id": {"type":"string"}, "revision": {"type":"string"}, "domain": {"type":"string"}, "paused": {"type":"boolean"}
+                  } },
+                  {
+                    "type": "object",
+                    "required": ["action"],
+                    "properties": {
+                      "action": { "type": "string", "enum": ["inventory"] },
+                      "id": { "type": "string" },
+                      "revision": { "type": "string" },
+                      "key": { "type": "string", "writeOnly": true }
+                    },
+                    "description": "读取当前 Key 所属团队的全部域名及验证状态，包含未绑定域名。"
+                  },
+                  {
+                    "type": "object",
+                    "required": ["action", "domain"],
+                    "properties": {
+                      "action": { "type": "string", "enum": ["status", "configure"] },
+                      "domain": { "type": "string" },
+                      "id": { "type": "string" },
+                      "revision": { "type": "string" },
+                      "key": { "type": "string", "writeOnly": true }
+                    },
+                    "description": "status 仅读取。configure 仅使用已保存的 id 和 revision，检查跨账号归属后登记、补齐 DNS 并提交验证。同步时自动绑定。"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "domains": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "key": {
+                        "type": "string",
+                        "writeOnly": true,
+                        "description": "新增必填，编辑时省略则保留原值"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "enabled"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "const": "disable"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "id",
+                      "revision"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin-resend"
+        ],
+        "summary": "移除本地 Resend 账号及绑定",
+        "operationId": "resendRemoveAccounts",
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "操作成功"
+          },
+          "400": {
+            "description": "请求参数无效"
+          },
+          "409": {
+            "description": "账号版本或绑定冲突"
+          },
+          "500": {
+            "description": "数据操作失败"
+          },
+          "503": {
+            "description": "数据库结构未就绪"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "revision": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "revision"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/duck/list-accounts": {
       "post": {
         "tags": [

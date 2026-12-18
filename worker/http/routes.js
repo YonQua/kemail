@@ -1,3 +1,5 @@
+import { outbound } from '../sending/outbound.js'
+import { resendAccounts } from '../sending/http.js'
 import { DUCK_ADMIN_ROUTES, duckAdminHandler } from '../duck/http.js'
 import { issueInboxTicket, openInboxSocket, verifyInboxUpgrade } from '../messages/inbox-push.js'
 import { API_AUTH_LEVEL, API_RATE_LIMIT_CLASS } from './policy.js'
@@ -15,6 +17,23 @@ function defineRoute(definition) {
 }
 
 const API_ROUTE_DEFINITIONS = Object.freeze([
+  defineRoute({
+    path: '/api/admin/outbound',
+    operations: {
+      GET: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ, run: outbound },
+      PUT: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.WRITE, run: outbound },
+      POST: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.WRITE, run: outbound },
+      DELETE: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.WRITE, run: outbound },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/resend/accounts',
+    operations: {
+      GET: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ, run: resendAccounts },
+      POST: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.WRITE, run: resendAccounts },
+      DELETE: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.WRITE, run: resendAccounts },
+    },
+  }),
   ...DUCK_ADMIN_ROUTES.map(([path, action, readOnly]) => defineRoute({
     path: `/api/admin/duck/${path}`,
     operations: { POST: {

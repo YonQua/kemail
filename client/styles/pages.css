@@ -1000,3 +1000,5 @@
     -webkit-overflow-scrolling: touch;
   }
 }
+
+.gov-controls { min-width: 0; padding: 0; margin: 0; border: 0; }

@@ -1,3 +1,4 @@
+import { exclusive, syncTeams } from '../sending/sync.js'
 import { syncDomainPool } from '../domains/service.js'
 import { notifyInbox } from '../messages/inbox-push.js'
 import { executeScheduledGovernance } from './executor.js'
@@ -44,4 +45,8 @@ export async function runScheduled(_event, env) {
     await notifyInbox(env, 'mail.deleted').catch(error => logError('Inbox push failed', error))
   }
   await runScheduledDomainSync(env)
+  if (env.RESEND_ENCRYPTION_KEY) {
+    await exclusive(env.DB, signal => syncTeams(env, signal))
+      .catch(error => logError('Resend sync failed', error))
+  }
 }

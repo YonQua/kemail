@@ -383,6 +383,7 @@ function buildManageAssets() {
       'admin-analytics',
       'admin-domains',
       'admin-duck',
+      'admin-resend',
       'admin-governance',
     ],
     {

@@ -42,7 +42,7 @@ export function RetentionPolicyCard({
           type="button"
           className="btn btn-sm"
           onClick={onRunRetention}
-          disabled={runningRetention || runningAllRules}
+          disabled={savingSettings || runningRetention || runningAllRules}
         >
           <Play size={13} />
           <span>{runningRetention ? '清理中…' : '立即清理过期邮件'}</span>
@@ -53,6 +53,7 @@ export function RetentionPolicyCard({
         <label className="gov-checkbox-label">
           <input
             type="checkbox"
+            disabled={savingSettings}
             checked={draftEnabled}
             onChange={(e) => onDraftEnabledChange(e.target.checked)}
           />
@@ -64,6 +65,7 @@ export function RetentionPolicyCard({
           <div className="gov-days-input-group">
             <input
               type="number"
+              disabled={savingSettings}
               min={1}
               max={365}
               step={1}
@@ -80,7 +82,7 @@ export function RetentionPolicyCard({
         <button
           type="submit"
           className="btn btn-primary btn-sm"
-          disabled={savingSettings || !isDaysValid}
+          disabled={savingSettings || runningRetention || !isDaysValid}
         >
           {savingSettings ? '保存中…' : '保存策略'}
         </button>
@@ -97,7 +99,7 @@ export function RetentionPolicyCard({
             <strong className="tabular">{status.retention.last_deleted_count}</strong> 封
           </span>
         ) : (
-          <span>最近过期清理：尚无记录</span>
+          <span>最近过期清理：{status ? '尚无记录' : '统计暂不可用'}</span>
         )}
         <span>
           {savedEnabled

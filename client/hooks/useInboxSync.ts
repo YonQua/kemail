@@ -56,7 +56,7 @@ export function useInboxSync({
     const onVisibility = () => {
       const visible = document.visibilityState === 'visible'
       setPageVisible(visible)
-      if (visible) void bgRefreshRef.current()
+      if (active && visible) void bgRefreshRef.current()
     }
     const onPageHide = () => setPageVisible(false)
     document.addEventListener('visibilitychange', onVisibility)
@@ -67,7 +67,7 @@ export function useInboxSync({
       window.removeEventListener('pageshow', onVisibility)
       window.removeEventListener('pagehide', onPageHide)
     }
-  }, [])
+  }, [active])
 
   const pushStatus = useInboxPush({
     enabled: active && pageVisible,

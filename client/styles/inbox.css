@@ -520,11 +520,44 @@
   color: var(--accent-text);
 }
 
-.reader-view-tabs button {
+.reader-view-tabs,
+.reader-mail-actions {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 2px;
+}
+
+.reader-view-tabs button,
+.reader-mail-actions button {
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.reader-view-tabs button.active {
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.reader-view-tabs button:not(.active):hover,
+.reader-mail-actions button:hover {
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.reader-mail-actions::before {
+  content: '';
+  height: 16px;
+  margin-right: 6px;
+  border-left: 1px solid var(--border-subtle);
 }
 
 .reader-desktop-delete {
@@ -737,7 +770,12 @@
     display: none;
   }
 
-  .reader-action-bar:not(.mobile-expanded) .reader-secondary-actions {
+  .reader-action-left { width: 100%; justify-content: space-between; gap: 4px; }
+  .reader-mail-actions::before { display: none; }
+  .reader-action-left button { padding-inline: 6px; font-size: 12px; }
+
+  .reader-action-bar:not(.mobile-expanded) .reader-secondary-actions:not(:has(.reader-image-toggle)),
+  .reader-action-bar:not(.mobile-expanded) .reader-secondary-actions > :not(.reader-image-toggle) {
     display: none;
   }
 
@@ -759,4 +797,16 @@
   .mail-iframe {
     min-height: calc(100dvh - 180px);
   }
+}
+
+.inbox-workspace[data-density=compact] .mail-card { padding: 6px 10px; margin-bottom: 1px; border-radius: 7px; }
+.inbox-workspace[data-density=compact] .mail-card-body { gap: 1px; }
+.inbox-workspace[data-lines="0"] .mail-preview { display: none; }
+.inbox-workspace[data-lines="2"] .mail-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.preferences select.input { width: auto; min-width: 110px; }
+.mail-arrows { display: flex; gap: 2px; }
+@media (max-width: 420px) {
+  .reader-mobile-bar { gap: 2px; padding-inline: 6px; }
+  .reader-mobile-bar .btn { padding-inline: 5px; }
+  .reader-mobile-bar .btn-icon { width: 28px; }
 }

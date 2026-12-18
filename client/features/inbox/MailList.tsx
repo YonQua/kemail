@@ -1,3 +1,4 @@
+import { PaneTitle, useMailScroll } from '../../components/MailWorkspace'
 import { memo, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import {
   CheckCheck,
@@ -72,43 +73,13 @@ export const MailList = memo(function MailList({
 }: MailListProps) {
   const [keywordDraft, setKeywordDraft] = useState(query.query)
   const [keyboardNavMode, setKeyboardNavMode] = useState(false)
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
-  const loadMoreSentinelRef = useRef<HTMLButtonElement | null>(null)
-  const keyboardNavRef = useRef(false)
+  const { scrollContainerRef, loadMoreSentinelRef, navigate } = useMailScroll(activeMailId, hasMore, onLoadMore, loadingMore || isRefreshing)
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
-  const loadMoreStateRef = useRef({ hasMore, loadingMore, isRefreshing, onLoadMore })
-  loadMoreStateRef.current = { hasMore, loadingMore, isRefreshing, onLoadMore }
 
   useEffect(() => {
     setKeywordDraft(query.query)
   }, [query.query])
 
-  useEffect(() => {
-    if (!keyboardNavRef.current) return
-    keyboardNavRef.current = false
-    if (!activeMailId || !scrollContainerRef.current) return
-    const activeEl = scrollContainerRef.current.querySelector<HTMLElement>('.mail-card.active')
-    activeEl?.scrollIntoView({ block: 'nearest' })
-  }, [activeMailId])
-
-  useEffect(() => {
-    const root = scrollContainerRef.current
-    const sentinel = loadMoreSentinelRef.current
-    if (!root || !sentinel || !hasMore || typeof IntersectionObserver === 'undefined') return
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return
-        const state = loadMoreStateRef.current
-        if (state.hasMore && !state.loadingMore && !state.isRefreshing) {
-          state.onLoadMore()
-        }
-      },
-      { root, rootMargin: '0px 0px 120px 0px' }
-    )
-    observer.observe(sentinel)
-    return () => observer.disconnect()
-  }, [hasMore])
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
   const allSelected = mails.length > 0 && mails.every((m) => selectedSet.has(m.id))
   const someSelected = selectedIds.length > 0 && !allSelected
@@ -130,23 +101,17 @@ export const MailList = memo(function MailList({
   }
 
   const handleListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-    const target = event.target as HTMLElement
-    if (target.closest('input, select, textarea, button, a')) return
-    event.preventDefault()
-    keyboardNavRef.current = true
-    setKeyboardNavMode(true)
-    onKeyNavigate(event.key === 'ArrowDown' ? 1 : -1)
+    navigate(event, direction => {
+      setKeyboardNavMode(true)
+      onKeyNavigate(direction)
+    })
   }
 
   const viewOrderValue = query.unread ? `unread-${query.sort}` : query.sort
 
   return (
     <section className="mail-list-pane" aria-label="邮件列表" onKeyDown={handleListKeyDown}>
-      <div className="pane-title-bar">
-        <h2 className="pane-title">收件箱</h2>
-      </div>
+      <PaneTitle title="收件箱" />
       <div className="pane-header">
         <form className="search-row" onSubmit={handleKeywordSubmit}>
           <div className="search-box">

@@ -1,25 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { PageCache } from '../../pageCache'
+import { usePageRead } from '../../hooks/usePageRead'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { getAnalysisSenders, getAnalysisSummary, getAnalysisTrend } from '../../api/analysis'
 import { ApiError, extractDisplayName, formatDateFull } from '../../api/client'
 import { getGovernanceStatus } from '../../api/governance'
-import { EmptyState, Skeleton } from '../../components/ui'
-import type {
-  AnalysisSummary,
-  GovernanceStatus,
-  SenderBucket,
-  TrendPoint,
-} from '../../api/types'
+import { EmptyState, PageSkeleton, Skeleton } from '../../components/ui'
 import { SENDER_PALETTE, useDashboardCharts } from './useDashboardCharts'
 
 const DAY_RANGES = [7, 14, 30] as const
-type DayRange = (typeof DAY_RANGES)[number]
 
 function formatNum(value = 0): string {
   return Number(value || 0).toLocaleString('zh-CN')
 }
 
 interface DashboardPageProps {
+  cache: PageCache['dashboard']
   token: string
   canAdmin: boolean
   theme: 'light' | 'dark'
@@ -28,68 +24,63 @@ interface DashboardPageProps {
 }
 
 export function DashboardPage({
+  cache,
   token,
   canAdmin,
   theme,
   dirtyVersion,
   onNotify,
 }: DashboardPageProps) {
-  const [days, setDays] = useState<DayRange>(14)
-  const [summary, setSummary] = useState<AnalysisSummary | null>(null)
-  const [trend, setTrend] = useState<TrendPoint[]>([])
-  const [senders, setSenders] = useState<SenderBucket[]>([])
-  const [governance, setGovernance] = useState<GovernanceStatus | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [days, setDays] = useState(cache.days)
+  const { begin: beginRead } = usePageRead(days)
+  const [stats, setStats] = useState(cache.stats[days])
+  const { summary, trend = [], senders = [], governance } = stats ?? {}
+  const [loading, setLoading] = useState(true)
   const [migrationRequired, setMigrationRequired] = useState(false)
 
-  const requestIdRef = useRef(0)
   const { trendCanvasRef, sendersCanvasRef } = useDashboardCharts({ trend, senders, theme })
 
   const loadStats = useCallback(async () => {
-    const reqId = ++requestIdRef.current
+    const signal = beginRead()
     setLoading(true)
     try {
-      const requests: Array<Promise<unknown>> = [
-        getAnalysisSummary(token),
-        getAnalysisTrend(token, days),
-        getAnalysisSenders(token, days, 6),
-      ]
-      if (canAdmin) {
-        requests.push(getGovernanceStatus(token).catch(() => null))
+      const [summaryRes, trendRes, sendersRes, govRes] = await Promise.all([
+        getAnalysisSummary(token, signal),
+        getAnalysisTrend(token, days, signal),
+        getAnalysisSenders(token, days, 6, signal),
+        canAdmin ? getGovernanceStatus(token, signal).catch(() => null) : null,
+      ])
+      if (signal.aborted) return
+      if (!summaryRes.summary || !trendRes.trend?.series || !sendersRes.senders) throw new Error('Incomplete statistics')
+      const next = {
+        summary: summaryRes.summary,
+        trend: trendRes.trend.series,
+        senders: sendersRes.senders,
+        governance: govRes?.status ?? null,
       }
-
-      const [summaryRes, trendRes, sendersRes, govRes] = (await Promise.all(requests)) as [
-        { summary?: AnalysisSummary },
-        { trend?: { series?: TrendPoint[] } },
-        { senders?: SenderBucket[] },
-        { status?: GovernanceStatus } | null | undefined,
-      ]
-      if (reqId !== requestIdRef.current) return
-      setSummary(summaryRes.summary || null)
-      setTrend(trendRes.trend?.series || [])
-      setSenders(sendersRes.senders || [])
-      setGovernance(govRes?.status || null)
+      cache.stats[days] = next
+      setStats(next)
       setMigrationRequired(false)
     } catch (error) {
-      if (reqId !== requestIdRef.current) return
+      if (signal.aborted) return
       const isMig =
         (error instanceof ApiError && error.code === 'METRICS_MIGRATION_REQUIRED') ||
         String((error as Error)?.message || '').includes('Metrics tables missing')
       setMigrationRequired(isMig)
       if (isMig) {
-        setTrend([])
-        setSenders([])
+        cache.stats = {}
+        setStats(undefined)
       }
       onNotify(
         isMig
-          ? '数据看板统计尚未迁移，请先按 README 执行 D1 建表 SQL'
+          ? '报表统计尚未迁移，请按 README 核对 D1 初始化或升级步骤'
           : '统计数据加载失败',
         'error'
       )
     } finally {
-      if (reqId === requestIdRef.current) setLoading(false)
+      if (!signal.aborted) setLoading(false)
     }
-  }, [canAdmin, days, onNotify, token])
+  }, [beginRead, cache, canAdmin, days, onNotify, token])
 
   useEffect(() => {
     void loadStats()
@@ -119,10 +110,10 @@ export function DashboardPage({
       <div className="page-container">
         <div className="page-header">
           <div>
-            <h2>数据看板</h2>
+            <h2>数据报表</h2>
             <p>
               {migrationRequired
-                ? '数据看板统计表尚未初始化，请按 README 执行 D1 迁移脚本。'
+                ? '数据看板统计表尚未初始化，请按 README 核对 D1 初始化或升级步骤'
                 : summary?.end
                   ? `统计时间：${formatDateFull(summary.end)} · 按 ${summary.dayBucketTimezone || 'UTC'} 日聚合${summary.historyStartDay ? `（自 ${summary.historyStartDay} 起）` : ''}`
                   : '收件、清理与来源趋势概览'}
@@ -137,7 +128,13 @@ export function DashboardPage({
                   role="tab"
                   aria-selected={days === range}
                   className={days === range ? 'active' : ''}
-                  onClick={() => setDays(range)}
+                  onClick={() => {
+                    if (range === days) return
+                    cache.days = range
+                    setStats(cache.stats[range])
+                    setLoading(true)
+                    setDays(range)
+                  }}
                 >
                   近 {range} 天
                 </button>
@@ -150,7 +147,9 @@ export function DashboardPage({
           </div>
         </div>
 
-        <div className="kpi-grid">
+        {!stats && !loading ? (
+          !migrationRequired && <div role="alert">统计加载失败，请刷新重试。</div>
+        ) : <div className="kpi-grid">
           <div className="kpi-card">
             <div className="kpi-label">累计收件</div>
             <div className="kpi-value tabular">
@@ -196,9 +195,9 @@ export function DashboardPage({
               {showKpiSkeleton ? <Skeleton height={28} width="55%" /> : formatNum(totalCleaned)}
             </div>
           </div>
-        </div>
+        </div>}
 
-        <div className="charts-grid">
+        {!stats ? loading && <PageSkeleton /> : <div className="charts-grid">
           <div className="card">
             <div className="chart-card-head">
               <h3 className="card-title" style={{ margin: 0 }}>近 {days} 天收件与删除趋势</h3>
@@ -259,7 +258,7 @@ export function DashboardPage({
               </div>
             )}
           </div>
-        </div>
+        </div>}
 
         {canAdmin && governance && (
           <div className="card">
