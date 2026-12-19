@@ -1,0 +1,78 @@
+.address-generator, .address-generator > label {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.address-generator > label { gap: 6px; }
+.address-generator .select { width: 100%; }
+.address-generator small, .issue-info > span + span { font-size: 12px; color: var(--text-muted); }
+
+.address-sources {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.address-sources button {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  text-align: left;
+  font-size: 14px;
+}
+
+.address-sources small { grid-column: 1 / -1; }
+.address-sources button:hover { background: var(--bg-subtle); }
+.address-sources button[aria-pressed="true"] {
+  background: var(--bg-active);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent-text);
+}
+
+@media (max-width: 380px) {
+  .address-sources { grid-template-columns: 1fr; }
+  .address-sources button { padding: 9px 12px; gap: 4px 8px; }
+  .address-sources small { grid-column: 2 / -1; }
+}
+
+.issue-box {
+  margin-top: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-active);
+  border: 1px solid var(--accent-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.issue-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.issue-addr {
+  font-size: 14.5px;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.issue-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}

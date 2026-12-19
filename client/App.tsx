@@ -3,6 +3,8 @@ import { useSendingDomains } from './hooks/useSendingDomains'
 import { Composer, newDraft } from './features/sending/Composer'
 import { receiptLabel, type Draft } from './api/outbound'
 import { createPageCache, type PageCache } from './pageCache'
+import { AddressGenerator, type Source } from './features/address-generator/AddressGenerator'
+import { useDuckAccounts } from './features/duck/useDuckAccounts'
 import { useDuckIssue } from './features/duck/useDuckIssue'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Mail, RefreshCw } from 'lucide-react'
@@ -119,7 +121,15 @@ export function App() {
   }, [session])
 
   const canAdmin = session?.permissions.admin === true
-  const duckIssuance = useDuckIssue(session?.token, canAdmin, notify)
+  const duckIssuance = useDuckIssue(session?.token, canAdmin)
+  const [generator, setGenerator] = useState<Source | null>(null)
+  const lastSource = useRef<Source>('domain')
+  const openGenerator = (source: Source) => {
+    lastSource.current = source
+    setGenerator(source)
+  }
+  const pool = useDuckAccounts(canAdmin ? session?.token : undefined,
+    canAdmin && ((activeTab === 'duck' && !writing) || generator === 'duck'), duckIssuance.version)
   const { reset: resetDuckIssuance } = duckIssuance
   const clearSessionStorage = useCallback(() => {
     clearStoredAuthToken()
@@ -184,6 +194,8 @@ export function App() {
     authGenRef.current += 1
     clearSessionStorage()
     setComposer(undefined)
+    setGenerator(null)
+    lastSource.current = 'domain'
     setSession(null)
     setPresetFilters(null)
     setActiveTab('inbox')
@@ -246,6 +258,7 @@ export function App() {
       pushStatus={writing ? undefined : activeTab === 'duck' && canAdmin ? duckPushStatus : activeTab === 'inbox' ? inboxPushStatus : undefined}
       theme={theme}
       notices={notices}
+      onGenerate={() => openGenerator(lastSource.current)}
       onCompose={() => compose()}
       onPreload={tab => { if (tab !== 'preferences' && tab !== 'inbox') void loaders[tab]().catch(() => {}) }}
       onSelectTab={(tab) => {
@@ -304,7 +317,7 @@ export function App() {
               domainsChanged={domainsChanged}
               cache={session.cache.domains}
               token={token}
-              onOpenInboxForAddress={openInboxForAddress}
+              onGenerate={() => openGenerator('domain')}
               onNotify={notify}
             />
           )}
@@ -322,8 +335,8 @@ export function App() {
             />
           )}
 
-          {activeTab === 'duck' && permissions.consume && (
-            <DuckPage canAdmin={canAdmin} visible={!writing} token={token} issuance={duckIssuance} onOpenInboxForAddress={openInboxForAddress}
+          {activeTab === 'duck' && canAdmin && (
+            <DuckPage pool={pool} onGenerate={() => openGenerator('duck')} visible={!writing} token={token} issueVersion={duckIssuance.version} onOpenInboxForAddress={openInboxForAddress}
               onNotify={notify} dirtyVersion={statsDirtyVersion} onPushStatusChange={setDuckPushStatus} />
           )}
 
@@ -350,6 +363,9 @@ export function App() {
             notify(receiptLabel(result), result.status === 'accepted' ? 'success' : 'error')
           }
         }} />}
+      <AddressGenerator key={session.generation} token={token} permissions={permissions} pool={pool}
+        source={generator} select={openGenerator} close={() => setGenerator(null)} duck={duckIssuance}
+        onNotify={notify} inbox={openInboxForAddress} manage={tab => { hideComposer(); setActiveTab(tab) }} />
     </AppShell>
   )
 }

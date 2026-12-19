@@ -4,21 +4,19 @@ import { useCallback, useMemo, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import {
   batchUpdateDomainPolicy,
-  createMailbox,
   listManagedDomains,
   syncManagedDomains,
   updateDomainPolicy,
 } from '../../api/domains'
-import type { GeneratedMailbox, ManagedDomain } from '../../api/types'
+import type { ManagedDomain } from '../../api/types'
 import { SearchInput } from '../../components/ui'
 import { DomainListView } from './DomainListView'
-import { QuickIssueCard } from './QuickIssueCard'
 
 interface DomainsPageProps {
   domainsChanged: () => void
   cache: PageCache['domains']
   token: string
-  onOpenInboxForAddress: (address: string) => void
+  onGenerate: () => void
   onNotify: (message: string, tone?: 'success' | 'error') => void
 }
 
@@ -43,7 +41,7 @@ function summarizeDomainSyncDiff(
   return parts.length > 0 ? `（${parts.join('，')}）` : '（无新增或状态变化）'
 }
 
-export function DomainsPage({ domainsChanged, cache, token, onOpenInboxForAddress, onNotify }: DomainsPageProps) {
+export function DomainsPage({ domainsChanged, cache, token, onGenerate, onNotify }: DomainsPageProps) {
   const { begin: beginRead } = usePageRead()
   const [domains, setDomains] = useState<ManagedDomain[]>(cache.rows ?? [])
   const [loading, setLoading] = useState(true)
@@ -56,9 +54,6 @@ export function DomainsPage({ domainsChanged, cache, token, onOpenInboxForAddres
   const [selectedZoneIds, setSelectedZoneIds] = useState<string[]>([])
   const [togglingZoneIds, setTogglingZoneIds] = useState<Set<string>>(() => new Set())
   const writing = syncing || batchUpdating || togglingZoneIds.size > 0
-
-  const [generating, setGenerating] = useState(false)
-  const [generated, setGenerated] = useState<GeneratedMailbox | null>(null)
 
   const applyDomains = useCallback((rows?: ManagedDomain[]) => {
     if (!Array.isArray(rows)) throw new Error('缺少域名列表')
@@ -96,10 +91,6 @@ export function DomainsPage({ domainsChanged, cache, token, onOpenInboxForAddres
 
   const enabledCount = useMemo(
     () => domains.filter((d) => Boolean(d.issuable_enabled)).length,
-    [domains]
-  )
-  const issuableActiveCount = useMemo(
-    () => domains.filter((d) => Boolean(d.issuable_enabled) && d.zone_status === 'active').length,
     [domains]
   )
   const disabledCount = domains.length - enabledCount
@@ -176,21 +167,6 @@ export function DomainsPage({ domainsChanged, cache, token, onOpenInboxForAddres
     }
   }
 
-  const handleGenerateAddress = async () => {
-    setGenerated(null)
-    setGenerating(true)
-    try {
-      const data = await createMailbox(token)
-      if (!data.mailbox?.address) throw new Error('未返回邮箱地址')
-      setGenerated(data.mailbox)
-      onNotify('测试邮箱已生成', 'success')
-    } catch (err) {
-      onNotify(`生成地址失败: ${(err as Error).message}`, 'error')
-    } finally {
-      setGenerating(false)
-    }
-  }
-
   const selectedSet = useMemo(() => new Set(selectedZoneIds), [selectedZoneIds])
   const allVisibleSelected =
     filteredDomains.length > 0 && filteredDomains.every((d) => selectedSet.has(d.zone_id))
@@ -204,6 +180,7 @@ export function DomainsPage({ domainsChanged, cache, token, onOpenInboxForAddres
             <p>每小时更新 Cloudflare 返回的 Zone 状态。手动同步会停用列表中缺失的域名。</p>
           </div>
           <div className="page-actions">
+            <button className="btn" onClick={onGenerate} disabled={writing}>生成地址</button>
             <button
               type="button"
               className="btn btn-ghost"
@@ -226,14 +203,6 @@ export function DomainsPage({ domainsChanged, cache, token, onOpenInboxForAddres
         </div>
 
         {!verified && !loading && <div role="alert">域名列表未能更新，请刷新后重试。</div>}
-        <QuickIssueCard
-          enabledCount={readOnly ? 0 : issuableActiveCount}
-          generating={generating}
-          generated={generated}
-          onGenerate={() => void handleGenerateAddress()}
-          onOpenInboxForAddress={onOpenInboxForAddress}
-          onNotify={onNotify}
-        />
 
         <div className="domains-toolbar">
           <SearchInput

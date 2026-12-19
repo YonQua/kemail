@@ -10,12 +10,12 @@ interface IssueResultProps {
 
 export function IssueResult({ address, owner, onOpenInboxForAddress, onNotify }: IssueResultProps) {
   return (
-    <div className="domains-generated-box">
-      <div className="domains-generated-info">
-        <span className="mono domains-generated-addr">{address}</span>
+    <div className="issue-box">
+      <div className="issue-info">
+        <span className="mono issue-addr">{address}</span>
         {owner && <span className="mono">来自 {owner}</span>}
       </div>
-      <div className="domains-generated-actions">
+      <div className="issue-actions">
         <CopyButton
           value={address}
           label="复制地址"
@@ -27,7 +27,7 @@ export function IssueResult({ address, owner, onOpenInboxForAddress, onNotify }:
           className="btn btn-primary btn-sm"
           onClick={() => onOpenInboxForAddress(address)}
         >
-          <span>在收件箱查看</span>
+          <span>查看来信</span>
           <ArrowRight size={13} />
         </button>
       </div>

@@ -19,7 +19,7 @@ function readAttempt(): Attempt | null {
   } catch { return null }
 }
 
-export function useDuckIssue(token: string | undefined, canAdmin: boolean, onNotify: (message: string, tone?: 'success' | 'error') => void) {
+export function useDuckIssue(token: string | undefined, canAdmin: boolean) {
   const [request, setRequest] = useState(() => ({ attempt: readAttempt(), busy: false }))
   const current = useRef(request)
 
@@ -28,12 +28,16 @@ export function useDuckIssue(token: string | undefined, canAdmin: boolean, onNot
     setRequest(current.current)
   }, [])
   const [issued, setIssued] = useState<Pick<DuckIssue, 'mailbox'> & { duck_address?: string }>()
+  const [message, setMessage] = useState('')
+  const [unknown, setUnknown] = useState('')
   const [version, setVersion] = useState(0)
 
   const reset = useCallback(() => {
     clearDuckAttempt()
     updateRequest(null, false)
     setIssued(undefined)
+    setMessage('')
+    setUnknown('')
   }, [updateRequest])
 
   async function issue(owner = '') {
@@ -41,10 +45,10 @@ export function useDuckIssue(token: string | undefined, canAdmin: boolean, onNot
     const prior = current.current.attempt
     const attempt = prior ?? { id: crypto.randomUUID(), owner }
     const { id } = attempt
+    setMessage('')
     updateRequest(attempt, true)
     const started = current.current
     let next: Attempt | null = null
-    setIssued(undefined)
     try { sessionStorage.setItem(DUCK_ATTEMPT_KEY, JSON.stringify(attempt)) } catch { /* storage unavailable */ }
     try {
       const result = canAdmin
@@ -54,13 +58,17 @@ export function useDuckIssue(token: string | undefined, canAdmin: boolean, onNot
       if (typeof result.mailbox?.address !== 'string') throw new Error('Missing issued address')
       setIssued(result)
       clearDuckAttempt(id)
-      onNotify('Duck 别名已生成', 'success')
     } catch (error) {
       if (current.current !== started) return
+      if (error instanceof ApiError && error.code === 'RESULT_UNKNOWN') {
+        clearDuckAttempt(id)
+        setUnknown(error.operationId || id)
+        return
+      }
       const lostResponse = shouldRetryDuckIssue(error, Boolean(prior))
       if (!lostResponse) clearDuckAttempt(id)
       next = lostResponse ? attempt : null
-      onNotify(error instanceof ApiError && error.status === 429 && error.retryAfterSeconds > 0
+      setMessage(error instanceof ApiError && error.status === 429 && error.retryAfterSeconds > 0
         ? `请求过于频繁，请等待 ${error.retryAfterSeconds} 秒后再试。`
         : error instanceof ApiError && error.code === 'OPERATION_CONFLICT'
         ? '这笔申请正在处理或已有记录，请联系管理员核对生成日志。' : duckError(error))
@@ -72,7 +80,7 @@ export function useDuckIssue(token: string | undefined, canAdmin: boolean, onNot
     }
   }
 
-  return { ...request, issued, version, issue, reset }
+  return { ...request, message, unknown, acknowledge: () => setUnknown(''), issued, version, issue, reset }
 }
 
 export type DuckIssueSession = ReturnType<typeof useDuckIssue>

@@ -7,6 +7,7 @@ import {
   Inbox,
   LogOut,
   Mail,
+  MailPlus,
   Menu,
   Moon,
   SquarePen, Send,
@@ -26,7 +27,7 @@ const groups = [
   ] },
   { label: '邮箱管理', items: [
     { id: 'domains', label: '域名管理', icon: <Globe size={17} />, access: 'admin' },
-    { id: 'duck', label: 'Duck 别名', icon: <AtSign size={17} />, access: 'consume' },
+    { id: 'duck', label: 'Duck 管理', icon: <AtSign size={17} />, access: 'admin' },
     { id: 'sending', label: '发信设置', icon: <SlidersHorizontal size={17} />, access: 'admin' },
   ] },
   { label: '数据与治理', items: [
@@ -58,6 +59,7 @@ interface AppShellProps {
   pushStatus?: PushStatus
   theme: 'light' | 'dark'
   notices: Notice[]
+  onGenerate: () => void
   onCompose: () => void
   onPreload: (tab: TabId) => void
   onSelectTab: (tab: TabId) => void
@@ -81,6 +83,7 @@ export function AppShell({
   pushStatus,
   theme,
   notices,
+  onGenerate,
   onCompose,
   onPreload,
   onSelectTab,
@@ -216,6 +219,14 @@ export function AppShell({
                   <span>{item.label}</span>
                 </button>
               ))}
+              {label === '邮件' && <button type="button" className="nav-item" aria-haspopup="dialog"
+                onClick={() => {
+                  setMobileMenuOpen(false)
+                  onGenerate()
+                }}>
+                <MailPlus size={17} />
+                <span>生成地址</span>
+              </button>}
             </div>
           })}
         </nav>

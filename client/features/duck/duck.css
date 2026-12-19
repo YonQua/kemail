@@ -1,7 +1,7 @@
 .duck-page .domains-toolbar .segmented { align-self: flex-start; }
 .duck-page .domains-toolbar > .select { width: auto; }
 .duck-page .card-title { margin-bottom: 4px; }
-.duck-muted, .duck-page .domains-generated-info > span + span {
+.duck-muted {
   font-size: 12px;
   color: var(--text-muted);
 }
@@ -59,8 +59,7 @@
 }
 @media (max-width: 640px) {
   .duck-page .domains-toolbar .segmented { display: grid; grid-template-columns: repeat(2, 1fr); width: 100%; }
-  .duck-page :is(.domains-toolbar,.domains-quick-head) .duck-actions { width: 100%; }
+  .duck-page .domains-toolbar .duck-actions { width: 100%; }
   .duck-actions :is(.input,.select) { flex: 1 1 auto; }
   .duck-actions .select:first-child { flex-basis: 100%; }
-  .duck-page .domains-quick-head .btn-primary { width: 100%; }
 }

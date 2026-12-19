@@ -1,13 +1,10 @@
-import { usePageRead } from '../../hooks/usePageRead'
-import { ApiError } from '../../api/client'
-import type { DuckIssueSession } from './useDuckIssue'
+import type { DuckAccounts } from './useDuckAccounts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AtSign, Plus, RefreshCw } from 'lucide-react'
 import { duckApi, duckError, type AccountUsage, type DuckApi, type DuckOperation, type HistoryQuery } from '../../api/duck'
 import { EmptyState, PageSkeleton, SearchInput } from '../../components/ui'
 import { useInboxSync } from '../../hooks/useInboxSync'
 import type { PushStatus } from '../../hooks/useInboxPush'
-import { DuckQuickIssue } from './DuckQuickIssue'
 import { DuckAccountList } from './DuckAccountList'
 import { DuckAccountDialog } from './DuckAccountDialog'
 import { DuckAliasList } from './DuckAliasList'
@@ -18,7 +15,9 @@ import './duck.css'
 interface Props {
   visible: boolean
   token: string
-  issuance: DuckIssueSession
+  pool: DuckAccounts
+  onGenerate: () => void
+  issueVersion: number
   dirtyVersion: number
   onPushStatusChange: (status: PushStatus) => void
   onOpenInboxForAddress: (address: string) => void
@@ -28,65 +27,19 @@ interface Props {
 const tabs = ['我的别名', '账号管理'] as const
 type View = 'aliases' | 'accounts' | 'log' | 'review'
 
-export function DuckPage({ canAdmin, ...props }: Props & { canAdmin: boolean }) {
-  if (canAdmin) return <DuckAdminPage {...props} />
-  return <div className="page-scroll">
-    <div className="page-container duck-page">
-      <DuckQuickIssue issuance={props.issuance} onOpenInboxForAddress={props.onOpenInboxForAddress}
-        onNotify={props.onNotify} />
-    </div>
-  </div>
-}
-
-function DuckAdminPage({ visible, token, issuance, dirtyVersion, onPushStatusChange, onOpenInboxForAddress, onNotify }: Props) {
-  const { begin: beginRead } = usePageRead()
+export function DuckPage({ visible, token, issueVersion, pool, onGenerate, dirtyVersion, onPushStatusChange, onOpenInboxForAddress, onNotify }: Props) {
   const api = useMemo(() => duckApi(token), [token])
-  const [accounts, setAccounts] = useState<AccountUsage[]>([])
+  const { accounts, loading, error, accountStatus, refreshAccounts } = pool
   const [view, setView] = useState<View>('aliases')
   const tab = view === 'aliases' ? '我的别名' : '账号管理'
   const [owner, setOwner] = useState('')
-  const [accountsLoaded, setAccountsLoaded] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const accountStatus = accountsLoaded ? 'ready' : loading ? 'loading' : 'unavailable'
-  const [error, setError] = useState('')
   const [editor, setEditor] = useState<AccountUsage | null>()
   const [operation, setOperation] = useState('')
   const [version, setVersion] = useState(0)
-  const refreshAccounts = useCallback(async () => {
-    const signal = beginRead()
-    if (signal.aborted) return
-    setLoading(true)
-    try {
-      const data = await api.accounts(signal)
-      if (signal.aborted) return
-      setAccounts(data.accounts)
-      setAccountsLoaded(true)
-      setError('')
-    } catch (e) {
-      if (!signal.aborted) {
-        setError(e instanceof ApiError && e.code === 'PERSISTENCE_FAILED' ? '请重试' : duckError(e))
-      }
-    } finally {
-      if (!signal.aborted) setLoading(false)
-    }
-  }, [api, beginRead])
-  useEffect(() => {
-    if (!visible) return
-    const now = Date.now()
-    const midnight = new Date(now)
-    midnight.setUTCHours(24, 0, 0, 0)
-    const expires = Math.min(+midnight, ...accounts
-      .filter(account => !account.removed_at && account.enabled && account.token_status === 'valid')
-      .map(account => Date.parse(account.rate_limited_until ?? ''))
-      .filter(time => time > now))
-    const timer = setTimeout(() => void refreshAccounts(), expires - now + 50)
-    return () => clearTimeout(timer)
-  }, [visible, accounts, refreshAccounts])
   const refresh = useCallback(() => {
     setVersion(v => v + 1)
     return refreshAccounts()
   }, [refreshAccounts])
-  useEffect(() => { if (visible) void refresh() }, [visible, refresh, issuance.version])
   const refreshMail = async () => {
     if (view === 'aliases') setVersion(v => v + 1)
   }
@@ -109,22 +62,21 @@ function DuckAdminPage({ visible, token, issuance, dirtyVersion, onPushStatusCha
   const accountCount = accounts.filter(account => !account.removed_at).length
   const unfinishedCount = accounts.reduce((sum, account) => sum + account.review_count, 0)
   const generationCount = accounts.reduce((sum, account) => sum + account.generation_count, 0)
-  const countLabel = (count: number) => accountsLoaded && Number.isFinite(count) ? ` (${count})` : ''
+  const countLabel = (count: number) => accountStatus === 'ready' && Number.isFinite(count) ? ` (${count})` : ''
   return <div className="page-scroll">
     <div className="page-container duck-page">
       <header className="page-header">
-        <div><h2>Duck 邮箱</h2><p>用别名接收邮件，隐藏你的真实邮箱地址。</p></div>
+        <div><h2>Duck 管理</h2><p>用别名接收邮件，隐藏你的真实邮箱地址。</p></div>
         <div className="page-actions">
+          <button className="btn" onClick={onGenerate}>生成地址</button>
           <button className="btn btn-ghost" disabled={loading} onClick={refresh}>
             <RefreshCw size={14} className={loading ? 'ui-spin' : ''} />刷新</button>
           <button className="btn" onClick={() => setEditor(null)}><Plus size={16} />新增账号</button>
         </div>
       </header>
       {error && <div role="alert">账号列表刷新失败 · {error}</div>}
-      <DuckQuickIssue issuance={issuance} accounts={accounts} accountStatus={accountStatus} manage={() => show('accounts')}
-        onOpenInboxForAddress={onOpenInboxForAddress} onNotify={onNotify} />
       <div className="domains-toolbar">
-        <div className="segmented" role="group" aria-label="Duck 邮箱视图">
+        <div className="segmented" role="group" aria-label="Duck 管理视图">
           {tabs.map(name => <button key={name} className={name === tab ? 'active' : ''} aria-pressed={name === tab}
             onClick={() => show(name === '我的别名' ? 'aliases' : 'accounts')}>
             {name}{countLabel(name === '我的别名' ? aliasCount : accountCount)}
@@ -137,7 +89,7 @@ function DuckAdminPage({ visible, token, issuance, dirtyVersion, onPushStatusCha
       {view === 'accounts' ? accountStatus !== 'ready' ? (accountStatus === 'loading' ? <PageSkeleton /> : null) :
         <DuckAccountList accounts={accounts} api={api} edit={setEditor} inbox={onOpenInboxForAddress}
           aliases={address => show('aliases', address)} unresolved={address => show('review', address)} refresh={refresh} notify={onNotify} />
-        : <History visible={visible} key={view} api={api} accounts={accounts} view={view} version={version}
+        : <History visible={visible} key={view} api={api} accounts={accounts} view={view} version={version} issueVersion={issueVersion}
           owner={owner} setOwner={setOwner} refreshAccounts={refreshAccounts} inbox={onOpenInboxForAddress} inspect={setOperation} />}
       {editor !== undefined && <DuckAccountDialog api={api} account={editor} close={() => setEditor(undefined)}
         saved={() => {
@@ -158,6 +110,7 @@ interface HistoryProps {
   accounts: AccountUsage[]
   view: Exclude<View, 'accounts'>
   version: number
+  issueVersion: number
   owner: string
   setOwner: (owner: string) => void
   refreshAccounts: () => Promise<void>
@@ -165,7 +118,7 @@ interface HistoryProps {
   inspect: (id: string) => void
 }
 
-function History({ visible, api, accounts, view, version, owner, setOwner, refreshAccounts, inbox, inspect }: HistoryProps) {
+function History({ visible, api, accounts, view, version, issueVersion, owner, setOwner, refreshAccounts, inbox, inspect }: HistoryProps) {
   const requests = view !== 'aliases'
   const [search, setSearch] = useState('')
   const [day, setDay] = useState('')
@@ -204,7 +157,7 @@ function History({ visible, api, accounts, view, version, owner, setOwner, refre
     setLoading(true)
     const timer = setTimeout(() => void load(), search ? 240 : 0)
     return () => { clearTimeout(timer); activeRequest.current?.abort() }
-  }, [visible, load, search, version])
+  }, [visible, load, search, version, issueVersion])
   useEffect(() => {
     if (!visible) return
     const pending = rows.filter(item => item.status === 'pending')

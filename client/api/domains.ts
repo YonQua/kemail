@@ -39,9 +39,13 @@ export function batchUpdateDomainPolicy(
   })
 }
 
-export function createMailbox(token: string, payload: Record<string, unknown> = {}) {
+export function listIssuableDomains(token: string, signal: AbortSignal) {
+  return apiFetch<{ domains: string[] }>(token, '/api/domains', { signal })
+}
+
+export function createMailbox(token: string, domain: string) {
   return apiFetch<{ mailbox?: GeneratedMailbox }>(token, '/api/mailboxes', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify(domain ? { domain } : {}),
   })
 }
