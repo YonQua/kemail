@@ -6,14 +6,14 @@ import { IssueResult } from '../../components/IssueResult'
 
 interface Props {
   issuance: DuckIssueSession
-  accounts: AccountUsage[]
-  accountStatus: 'loading' | 'unavailable' | 'ready'
-  manage: () => void
+  accounts?: AccountUsage[]
+  accountStatus?: 'loading' | 'unavailable' | 'ready'
+  manage?: () => void
   onOpenInboxForAddress: (address: string) => void
   onNotify: (message: string, tone?: 'success' | 'error') => void
 }
 
-export function DuckQuickIssue({ issuance, accounts, accountStatus, manage, onOpenInboxForAddress, onNotify }: Props) {
+export function DuckQuickIssue({ issuance, accounts = [], accountStatus, manage, onOpenInboxForAddress, onNotify }: Props) {
   const { attempt, busy, issued, issue } = issuance
   const [selection, setOwner] = useState(attempt?.owner ?? '')
   const owner = attempt?.owner ?? selection
@@ -25,7 +25,7 @@ export function DuckQuickIssue({ issuance, accounts, accountStatus, manage, onOp
   const scope = selected ? [selected] : pool
   const remaining = scope.reduce((n, a) => n + a.remaining_today, 0)
   const limit = scope.reduce((n, a) => n + a.daily_limit, 0)
-  const eligible = owner ? selected?.can_issue : available.length > 0
+  const eligible = !manage || (owner ? selected?.can_issue : available.length > 0)
 
   const unavailable = !accounts.some(a => !a.removed_at) ? '请先添加已注册的 Duck 账号'
     : selected?.removed_at ? '账号已移除' : selected && !selected.enabled ? '该账号已停用'
@@ -40,14 +40,14 @@ export function DuckQuickIssue({ issuance, accounts, accountStatus, manage, onOp
       <div>
         <h3 className="card-title">生成 Duck 别名</h3>
         <div className="duck-muted tabular" role="status">
-          {accountStatus === 'loading' ? '正在加载账号…' : accountStatus === 'unavailable' ? '暂时无法读取账号列表' : eligible
+          {!manage ? '系统自动选择可用账号，生成后可复制地址或查看来信。' : accountStatus === 'loading' ? '正在加载账号…' : accountStatus === 'unavailable' ? '暂时无法读取账号列表' : eligible
             ? `${owner ? '指定账号' : available.length + ' 个可用账号'} · Kemail 今日剩余 ${remaining} / ${limit} 次（UTC）`
             : <>{unavailable}
               <button className="btn btn-sm btn-ghost" onClick={manage}>管理账号</button></>}
         </div>
       </div>
       <div className="duck-actions">
-        <select className="select" aria-label="生成别名的账号" value={owner} disabled={busy || !!uncertain}
+        {manage && <select className="select" aria-label="生成别名的账号" value={owner} disabled={busy || !!uncertain}
           onChange={e => setOwner(e.target.value)}>
           <option value="">自动选择（优先今日占用最少）</option>
           {owner && !selected && <option value={owner}>{owner}</option>}
@@ -56,7 +56,7 @@ export function DuckQuickIssue({ issuance, accounts, accountStatus, manage, onOp
               {a.duck_address} · {a.can_issue ? '剩余 ' + a.remaining_today : !a.enabled ? '已停用'
                 : a.token_status !== 'valid' ? '请检查令牌' : cooling(a) ? 'Duck 限制中' : !a.daily_limit ? '上限为 0' : '额度已用完'}
             </option>)}
-        </select>
+        </select>}
         <button className="btn btn-primary" disabled={busy || (!eligible && !uncertain)} onClick={() => void issue(owner)}>
           <Sparkles size={15} />{busy ? '申请中…' : uncertain ? '重试原申请' : '生成别名'}
         </button>

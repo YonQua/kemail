@@ -213,13 +213,13 @@ test('public version, OPTIONS, 404 and 405 Allow headers', async () => {
   }
 })
 
-test('auth matrix enforces CORE, READ, ADMIN roles, duplicate-key rejection, and 429 Retry-After', async () => {
+test('auth matrix enforces READ, CONSUME, ADMIN roles, duplicate-key rejection, and 429 Retry-After', async () => {
   const db = createSqliteDb()
   try {
     seedDomains(db)
     const env = createEnv({ db })
 
-    // CORE endpoint: anonymous/bad/duplicate key -> 401; all 3 roles -> 200
+    // READ endpoint: anonymous/bad/duplicate key -> 401; all 3 roles -> 200
     assert.equal((await handleFetch(makeRequest('/api/domains'), env)).status, 401)
     assert.equal((await handleFetch(makeRequest('/api/domains', { token: 'wrong' }), env)).status, 401)
     for (const token of [KEYS.read, KEYS.consume, KEYS.admin]) {
@@ -229,9 +229,9 @@ test('auth matrix enforces CORE, READ, ADMIN roles, duplicate-key rejection, and
     const dupEnv = createEnv({ db, overrides: { READ_API_KEY: 'dup', ADMIN_API_KEY: 'dup' } })
     assert.equal((await handleFetch(makeRequest('/api/domains', { token: 'dup' }), dupEnv)).status, 401)
 
-    // READ endpoint: anonymous -> 401, CONSUME -> 403, READ & ADMIN -> 200
+    // READ endpoint: anonymous -> 401, READ, CONSUME & ADMIN -> 200
     assert.equal((await handleFetch(makeRequest('/api/admin/tags'), env)).status, 401)
-    assert.equal((await handleFetch(makeRequest('/api/admin/tags', { token: KEYS.consume }), env)).status, 403)
+    assert.equal((await handleFetch(makeRequest('/api/admin/tags', { token: KEYS.consume }), env)).status, 200)
     assert.equal((await handleFetch(makeRequest('/api/admin/tags', { token: KEYS.read }), env)).status, 200)
     assert.equal((await handleFetch(makeRequest('/api/admin/tags', { token: KEYS.admin }), env)).status, 200)
 

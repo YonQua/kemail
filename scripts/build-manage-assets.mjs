@@ -189,11 +189,6 @@ function filterSpecByTags(spec, allowedTags, overrides = {}) {
     nextSpec.servers = cloneJsonValue(overrides.servers)
   }
 
-  const bearerAuth = nextSpec.components?.securitySchemes?.BearerAuth
-  if (bearerAuth && overrides.securityDescription) {
-    bearerAuth.description = overrides.securityDescription
-  }
-
   return nextSpec
 }
 
@@ -363,8 +358,6 @@ function buildManageAssets() {
         'kemail 的公开主链接口契约。公开发布的 `/openapi.json` 与 `/api-docs` 提供域名查询、地址生成与邮件消费。',
       contractInfo:
         '公开 `/openapi.json` 提供随机发号和获取最新匹配邮件的两步主链。指定域名前可查询可发放域名。',
-      securityDescription:
-        '统一使用 `Authorization: Bearer <TOKEN>`。只读密钥用于只读查询，消费密钥可标记已读或删除，管理员密钥还可读取原始 MIME。三者均可查域名和申请普通邮箱，Duck 发号仅限消费或管理员密钥。',
     }),
     {
       pruneUnusedComponents: true,

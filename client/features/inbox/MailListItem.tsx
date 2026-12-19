@@ -24,7 +24,7 @@ interface MailListItemProps {
   mail: MailSummary
   active: boolean
   selected: boolean
-  canAdmin: boolean
+  canConsume: boolean
   tagMap: Map<number, string>
   onOpen: (mail: MailSummary) => void
   onToggleSelect: (id: number) => void
@@ -34,7 +34,7 @@ export const MailListItem = memo(function MailListItem({
   mail,
   active,
   selected,
-  canAdmin,
+  canConsume,
   tagMap,
   onOpen,
   onToggleSelect,
@@ -69,7 +69,7 @@ export const MailListItem = memo(function MailListItem({
       }}
     >
       <div className="mail-card-check" onClick={(e) => e.stopPropagation()}>
-        {canAdmin && (
+        {canConsume && (
           <input
             type="checkbox"
             checked={selected}

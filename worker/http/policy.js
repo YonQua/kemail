@@ -1,7 +1,7 @@
 export const API_AUTH_LEVEL = Object.freeze({
   NONE: 'none',
   READ: 'read',
-  CORE: 'core',
+  CONSUME: 'consume',
   ADMIN: 'admin',
 })
 

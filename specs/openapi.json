@@ -197,7 +197,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "API Key",
-        "description": "统一使用 Authorization: Bearer <TOKEN>。只读密钥用于只读查询，消费密钥可通过 next 标记已读或删除，管理员密钥额外允许后台写入和原始 MIME。三者均可查域名和申请普通邮箱，Duck 发号仅限消费或管理员密钥。"
+        "description": "统一使用 Authorization: Bearer <TOKEN>。只读密钥用于只读查询，消费密钥可浏览全部收件、标记已读和删除邮件，管理员密钥额外允许管理配置、发信和读取原始 MIME。三者均可查域名和申请普通邮箱，Duck 发号仅限消费或管理员密钥。"
       }
     },
     "schemas": {
@@ -3618,7 +3618,7 @@
             }
           }
         },
-        "x-permission": "core"
+        "x-permission": "read"
       }
     },
     "/api/mailboxes": {
@@ -3844,7 +3844,7 @@
             }
           }
         },
-        "x-permission": "core",
+        "x-permission": "read",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -4228,7 +4228,7 @@
             }
           }
         },
-        "x-permission": "core"
+        "x-permission": "read"
       }
     },
     "/api/admin/messages": {
@@ -4436,12 +4436,14 @@
                         "permissions": {
                           "type": "object",
                           "properties": {
+                            "consume": { "type": "boolean", "description": "允许标记已读、删除邮件和自动发放 Duck 别名" },
                             "admin": {
                               "type": "boolean"
                             }
                           },
                           "required": [
-                            "admin"
+                            "admin",
+                            "consume"
                           ]
                         },
                         "latest_id": {
@@ -4590,7 +4592,7 @@
             }
           }
         },
-        "description": "只读密钥返回空的 content.source，原始 MIME 仅管理员可读取。"
+        "description": "只读及消费密钥返回空的 content.source，原始 MIME 仅管理员可读取。"
       },
       "delete": {
         "tags": [
@@ -4637,8 +4639,9 @@
               }
             }
           },
+          "401": { "description": "密钥缺失或无效" },
           "403": {
-            "description": "需要管理员密钥",
+            "description": "需要消费或管理员密钥",
             "content": {
               "application/json": {
                 "schema": {
@@ -4658,7 +4661,7 @@
             }
           }
         },
-        "x-permission": "admin"
+        "x-permission": "consume"
       }
     },
     "/api/admin/messages/delete": {
@@ -4731,8 +4734,9 @@
               }
             }
           },
+          "401": { "description": "密钥缺失或无效" },
           "403": {
-            "description": "需要管理员密钥",
+            "description": "需要消费或管理员密钥",
             "content": {
               "application/json": {
                 "schema": {
@@ -4742,7 +4746,7 @@
             }
           }
         },
-        "x-permission": "admin"
+        "x-permission": "consume"
       }
     },
     "/api/admin/messages/read": {
@@ -4805,8 +4809,9 @@
               }
             }
           },
+          "401": { "description": "密钥缺失或无效" },
           "403": {
-            "description": "需要管理员密钥",
+            "description": "需要消费或管理员密钥，标为未读仅限管理员",
             "content": {
               "application/json": {
                 "schema": {
@@ -4816,7 +4821,7 @@
             }
           }
         },
-        "x-permission": "admin"
+        "x-permission": "consume"
       }
     },
     "/api/admin/tags": {
@@ -4825,7 +4830,7 @@
           "admin-mail"
         ],
         "summary": "读取标签与关联收件地址数",
-        "description": "需要读取或管理员密钥。",
+        "description": "需要只读、消费或管理员密钥。",
         "responses": {
           "200": {
             "description": "成功",
@@ -4879,7 +4884,7 @@
           "admin-mail"
         ],
         "summary": "读取已收邮件的收件域名",
-        "description": "需要读取或管理员密钥。",
+        "description": "需要只读、消费或管理员密钥。",
         "responses": {
           "200": {
             "description": "成功",
@@ -4913,6 +4918,7 @@
     },
     "/api/admin/tags/{tag_id}": {
       "put": {
+        "x-permission": "admin",
         "tags": [
           "admin-mail"
         ],
@@ -4984,6 +4990,7 @@
         }
       },
       "delete": {
+        "x-permission": "admin",
         "tags": [
           "admin-mail"
         ],
@@ -5028,6 +5035,7 @@
     },
     "/api/admin/messages/{id}/tags": {
       "post": {
+        "x-permission": "admin",
         "tags": [
           "admin-mail"
         ],
@@ -5109,6 +5117,7 @@
     },
     "/api/admin/messages/{id}/tags/{tag_id}": {
       "delete": {
+        "x-permission": "admin",
         "tags": [
           "admin-mail"
         ],

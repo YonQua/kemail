@@ -28,7 +28,17 @@ interface Props {
 const tabs = ['我的别名', '账号管理'] as const
 type View = 'aliases' | 'accounts' | 'log' | 'review'
 
-export function DuckPage({ visible, token, issuance, dirtyVersion, onPushStatusChange, onOpenInboxForAddress, onNotify }: Props) {
+export function DuckPage({ canAdmin, ...props }: Props & { canAdmin: boolean }) {
+  if (canAdmin) return <DuckAdminPage {...props} />
+  return <div className="page-scroll">
+    <div className="page-container duck-page">
+      <DuckQuickIssue issuance={props.issuance} onOpenInboxForAddress={props.onOpenInboxForAddress}
+        onNotify={props.onNotify} />
+    </div>
+  </div>
+}
+
+function DuckAdminPage({ visible, token, issuance, dirtyVersion, onPushStatusChange, onOpenInboxForAddress, onNotify }: Props) {
   const { begin: beginRead } = usePageRead()
   const api = useMemo(() => duckApi(token), [token])
   const [accounts, setAccounts] = useState<AccountUsage[]>([])

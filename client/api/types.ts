@@ -45,13 +45,16 @@ export interface MailPageInfo {
   next_cursor?: string
 }
 
+export interface MailPermissions {
+  admin: boolean
+  consume: boolean
+}
+
 export interface MailListResponse {
   ok: boolean
   unchanged?: boolean
   latest_id?: number
-  permissions?: {
-    admin?: boolean
-  }
+  permissions?: MailPermissions
   messages?: MailSummary[]
   page_info?: MailPageInfo
 }

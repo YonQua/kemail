@@ -28,6 +28,7 @@ interface MailListProps {
   failed: boolean
   hasNewMailHint: boolean
   canAdmin: boolean
+  canConsume: boolean
   onOpenMail: (mail: MailSummary) => void
   onToggleSelect: (id: number) => void
   onToggleSelectAll: () => void
@@ -57,6 +58,7 @@ export const MailList = memo(function MailList({
   failed,
   hasNewMailHint,
   canAdmin,
+  canConsume,
   onOpenMail,
   onToggleSelect,
   onToggleSelectAll,
@@ -237,7 +239,7 @@ export const MailList = memo(function MailList({
         )}
       </div>
 
-      {selectedIds.length > 0 && canAdmin ? (
+      {selectedIds.length > 0 && canConsume ? (
         <div className="batch-bar">
           <label className="select-all-label">
             <input
@@ -268,7 +270,7 @@ export const MailList = memo(function MailList({
       ) : (
         <div className="list-meta-bar">
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-            {canAdmin && mails.length > 0 && (
+            {canConsume && mails.length > 0 && (
               <label className="select-all-label" title="全选当前已加载邮件">
                 <input
                   type="checkbox"
@@ -374,7 +376,7 @@ export const MailList = memo(function MailList({
                 mail={mail}
                 active={mail.id === activeMailId}
                 selected={selectedSet.has(mail.id)}
-                canAdmin={canAdmin}
+                canConsume={canConsume}
                 tagMap={tagMap}
                 onOpen={onOpenMail}
                 onToggleSelect={onToggleSelect}

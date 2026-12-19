@@ -1,3 +1,4 @@
+import { roleSecrets } from '../http/auth.js'
 import { jsonResponse } from '../http/response.js'
 
 const PROTOCOL = 'kemail.inbox.v1'
@@ -8,7 +9,7 @@ function hub(env) {
 }
 
 function signingKey(env, role) {
-  const secret = role === 'admin' ? env.ADMIN_API_KEY : env.READ_API_KEY
+  const secret = roleSecrets(env)[role]
   if (!secret) return null
   return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify'])
 }
@@ -26,12 +27,12 @@ export async function verifyInboxUpgrade(request, env, url) {
       request.headers.get('Origin') !== url.origin) return null
   const protocols = request.headers.get('Sec-WebSocket-Protocol')?.split(',').map(value => value.trim())
   if (protocols?.length !== 2 || protocols[0] !== PROTOCOL) return null
-  const match = /^(ticket\.(admin|read)\.(\d{13})\.[a-f0-9-]{36})\.([a-f0-9]{64})$/.exec(protocols[1])
+  const match = /^(ticket\.(admin|consume|read)\.(\d{13})\.[a-f0-9-]{36})\.([a-f0-9]{64})$/.exec(protocols[1])
   if (!match || Number(match[3]) <= Date.now()) return null
   const key = await signingKey(env, match[2])
   const signature = Uint8Array.from(match[4].match(/../g), hex => parseInt(hex, 16))
   if (!key || !await crypto.subtle.verify('HMAC', key, signature, encoder.encode(url.origin + '/' + match[1]))) return null
-  return match[2] === 'admin' ? env.ADMIN_API_KEY : env.READ_API_KEY
+  return roleSecrets(env)[match[2]]
 }
 
 export function openInboxSocket(env) {

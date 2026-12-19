@@ -1,3 +1,4 @@
+import { canConsume } from '../http/auth.js'
 import { parseJsonPayload } from '../http/request-input.js'
 import { summarizeRecipients } from '../messages/store.js'
 import { jsonResponse } from '../http/response.js'
@@ -55,7 +56,7 @@ export function duckAdminHandler(action) {
 }
 
 export async function handleDuckIssue({ request, env, role, input }) {
-  if (role !== 'admin' && role !== 'consume') return jsonResponse({ ok: false, error: 'Forbidden' }, 403)
+  if (!canConsume(role)) return jsonResponse({ ok: false, error: 'Forbidden' }, 403)
   if (Array.isArray(input.domain) || Object.keys(input).length !== 1 ||
       (request.headers.has('Idempotency-Key') && !request.headers.get('Idempotency-Key').trim())) {
     return duckError(new DuckError('INVALID_INPUT'))

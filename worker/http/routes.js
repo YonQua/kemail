@@ -55,7 +55,7 @@ const API_ROUTE_DEFINITIONS = Object.freeze([
     path: '/api/messages/next',
     operations: {
       POST: {
-        auth: API_AUTH_LEVEL.CORE,
+        auth: API_AUTH_LEVEL.READ,
         rateLimit: API_RATE_LIMIT_CLASS.WRITE,
         run: handleMessagesNextRequest,
       },
@@ -65,7 +65,7 @@ const API_ROUTE_DEFINITIONS = Object.freeze([
     path: '/api/domains',
     operations: {
       GET: {
-        auth: API_AUTH_LEVEL.CORE,
+        auth: API_AUTH_LEVEL.READ,
         rateLimit: API_RATE_LIMIT_CLASS.READ,
         run: handleIssuableDomainsRequest,
       },
@@ -75,7 +75,7 @@ const API_ROUTE_DEFINITIONS = Object.freeze([
     path: '/api/mailboxes',
     operations: {
       POST: {
-        auth: API_AUTH_LEVEL.CORE,
+        auth: API_AUTH_LEVEL.READ,
         rateLimit: API_RATE_LIMIT_CLASS.WRITE,
         run: handleMailboxCreateRequest,
       },
@@ -95,7 +95,7 @@ const API_ROUTE_DEFINITIONS = Object.freeze([
     path: '/api/admin/messages/read',
     operations: {
       PUT: {
-        auth: API_AUTH_LEVEL.ADMIN,
+        auth: API_AUTH_LEVEL.CONSUME,
         rateLimit: API_RATE_LIMIT_CLASS.WRITE,
         run: handleAdminMessageReadRequest,
       },
@@ -156,7 +156,7 @@ const API_ROUTE_DEFINITIONS = Object.freeze([
     path: '/api/admin/messages/delete',
     operations: {
       POST: {
-        auth: API_AUTH_LEVEL.ADMIN,
+        auth: API_AUTH_LEVEL.CONSUME,
         rateLimit: API_RATE_LIMIT_CLASS.WRITE,
         run: handleAdminMessageBatchDeleteRequest,
       },
@@ -314,7 +314,7 @@ const API_ROUTE_DEFINITIONS = Object.freeze([
         run: getAdminMessage,
       },
       DELETE: {
-        auth: API_AUTH_LEVEL.ADMIN,
+        auth: API_AUTH_LEVEL.CONSUME,
         rateLimit: API_RATE_LIMIT_CLASS.WRITE,
         run: deleteAdminMessage,
       },

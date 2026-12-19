@@ -3,7 +3,7 @@ import type { SendingDomains } from '../../hooks/useSendingDomains'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { extractEmailAddress } from '../../api/client'
 import { batchDeleteMessages, deleteMessage, listMessages } from '../../api/messages'
-import type { MailDetail, MailListResponse, MailQuery, MailSummary } from '../../api/types'
+import type { MailDetail, MailListResponse, MailPermissions, MailQuery, MailSummary } from '../../api/types'
 import { ConfirmDialog, useConfirmDialog } from '../../components/ui'
 import { CleanupRuleDialog, EMPTY_RULE_DRAFT, type RuleDraft } from '../governance/CleanupRuleDialog'
 import { useBatchedRead } from '../../hooks/useBatchedRead'
@@ -23,7 +23,7 @@ interface InboxPageProps {
   token: string
   sending: SendingDomains
   onCompose: (mail: MailDetail, forward?: boolean) => void
-  canAdmin: boolean
+  permissions: MailPermissions
   preferences: import('../../Preferences').ReadingPreferences
   selected: boolean
   active: boolean
@@ -40,7 +40,7 @@ export function InboxPage({
   token,
   sending,
   onCompose,
-  canAdmin,
+  permissions: { admin: canAdmin, consume: canConsume },
   preferences, selected, active,
   refreshNonce,
   initialPage,
@@ -88,7 +88,7 @@ export function InboxPage({
 
   const batchedRead = useBatchedRead({
     token,
-    canWrite: canAdmin,
+    canWrite: canConsume,
     onCommitted: (ids) => {
       const idSet = new Set(ids)
       setMails((prev) => {
@@ -422,7 +422,7 @@ export function InboxPage({
 
   const handleDeleteMail = useCallback(
     (mail: MailDetail) => {
-      if (!canAdmin) return
+      if (!canConsume) return
       confirm({
         title: '删除邮件',
         description: `确定删除邮件「${mail.subject || '无主题'}」吗？此操作不可撤销。`,
@@ -460,7 +460,7 @@ export function InboxPage({
     },
     [
       activeMailRef,
-      canAdmin,
+      canConsume,
       clearDetail,
       confirm,
       evictCache,
@@ -473,7 +473,7 @@ export function InboxPage({
   )
 
   const handleBatchDelete = useCallback(() => {
-    if (!canAdmin || selectedIds.length === 0) return
+    if (!canConsume || selectedIds.length === 0) return
     if (selectedIds.length > 100) {
       onNotify('每次最多批量删除 100 封邮件，请分批操作', 'error')
       return
@@ -496,16 +496,16 @@ export function InboxPage({
         }
       },
     })
-  }, [canAdmin, confirm, evictCache, fetchMails, onNotify, onStatsDirty, selectedIds, token])
+  }, [canConsume, confirm, evictCache, fetchMails, onNotify, onStatsDirty, selectedIds, token])
 
   const handleBatchRead = useCallback(() => {
-    if (!canAdmin || selectedIds.length === 0) return
+    if (!canConsume || selectedIds.length === 0) return
     selectedIds.forEach((id) => {
       const m = mailsRef.current.find((item) => item.id === id)
       batchedRead.queue(id, Boolean(m?.is_read))
     })
     setSelectedIds([])
-  }, [batchedRead, canAdmin, selectedIds])
+  }, [batchedRead, canConsume, selectedIds])
 
   const handleKeyNavigate = useCallback(
     (direction: 1 | -1) => {
@@ -610,6 +610,7 @@ export function InboxPage({
         failed={failed}
         hasNewMailHint={hasNewMailHint}
         canAdmin={canAdmin}
+        canConsume={canConsume}
         onOpenMail={openMail}
         onToggleSelect={handleToggleSelect}
         onToggleSelectAll={handleToggleSelectAll}
@@ -639,6 +640,7 @@ export function InboxPage({
         move={handleKeyNavigate}
         mobileOpen={mobileDrawerOpen}
         canAdmin={canAdmin}
+        canConsume={canConsume}
         tags={catalogs.tags}
         tagBusy={catalogs.tagBusy}
         onCloseMobile={handleCloseMobile}

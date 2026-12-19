@@ -37,6 +37,7 @@ interface MailReaderProps {
   sending: SendingDomains
   onCompose: (mail: MailDetail, forward?: boolean) => void
   canAdmin: boolean
+  canConsume: boolean
   tags: TagRecord[]
   tagBusy: boolean
   onCloseMobile: () => void
@@ -67,6 +68,7 @@ export const MailReader = memo(function MailReader({
   sending,
   onCompose,
   canAdmin,
+  canConsume,
   tags,
   tagBusy,
   onCloseMobile,
@@ -155,7 +157,7 @@ export const MailReader = memo(function MailReader({
               <span>{mobileDetailsOpen ? '收起详情' : '详情与操作'}</span>
               {mobileDetailsOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
             </button>
-            {canAdmin && (
+            {canConsume && (
               <button
                 type="button"
                 className="btn btn-danger btn-icon"
@@ -347,7 +349,7 @@ export const MailReader = memo(function MailReader({
                     </button>
                   )}
 
-                  {canAdmin && (
+                  {canConsume && (
                     <button
                       type="button"
                       className="btn btn-ghost btn-icon reader-desktop-delete"

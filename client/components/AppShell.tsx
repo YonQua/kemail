@@ -15,23 +15,23 @@ import {
   Settings, Sun,
   X,
 } from 'lucide-react'
-import type { Notice } from '../api/types'
+import type { MailPermissions, Notice } from '../api/types'
 import type { PushStatus } from '../hooks/useInboxPush'
 
-type NavItem = { id: string; label: string; icon: ReactNode; adminOnly?: boolean }
+type NavItem = { id: string; label: string; icon: ReactNode; access?: keyof MailPermissions }
 const groups = [
   { label: '邮件', items: [
     { id: 'inbox', label: '收件箱', icon: <Inbox size={17} /> },
-    { id: 'sent', label: '已发送', icon: <Send size={17} />, adminOnly: true },
+    { id: 'sent', label: '已发送', icon: <Send size={17} />, access: 'admin' },
   ] },
   { label: '邮箱管理', items: [
-    { id: 'domains', label: '域名管理', icon: <Globe size={17} />, adminOnly: true },
-    { id: 'duck', label: 'Duck 别名', icon: <AtSign size={17} />, adminOnly: true },
-    { id: 'sending', label: '发信设置', icon: <SlidersHorizontal size={17} />, adminOnly: true },
+    { id: 'domains', label: '域名管理', icon: <Globe size={17} />, access: 'admin' },
+    { id: 'duck', label: 'Duck 别名', icon: <AtSign size={17} />, access: 'consume' },
+    { id: 'sending', label: '发信设置', icon: <SlidersHorizontal size={17} />, access: 'admin' },
   ] },
   { label: '数据与治理', items: [
     { id: 'dashboard', label: '数据报表', icon: <BarChart3 size={17} /> },
-    { id: 'governance', label: '邮件清理', icon: <ShieldCheck size={17} />, adminOnly: true },
+    { id: 'governance', label: '邮件清理', icon: <ShieldCheck size={17} />, access: 'admin' },
   ] },
   { label: '系统', items: [
     { id: 'preferences', label: '总设置', icon: <Settings size={17} /> },
@@ -40,9 +40,13 @@ const groups = [
 ] as const satisfies readonly { label: string; items: readonly NavItem[] }[]
 export type TabId = typeof groups[number]['items'][number]['id']
 const navigation = new Map<string, NavItem>(groups.flatMap(group => group.items.map(item => [item.id, item] as const)))
-export function canAccess(tab: TabId, admin: boolean) {
+export function isTab(value: string): value is TabId {
+  return navigation.has(value)
+}
+
+export function canAccess(tab: TabId, permissions: MailPermissions) {
   const item = navigation.get(tab)
-  return Boolean(item && (admin || !item.adminOnly))
+  return !!item && (!item.access || permissions[item.access])
 }
 
 interface AppShellProps {
@@ -50,7 +54,7 @@ interface AppShellProps {
   draftTitle?: string
   onReturn: () => void
   activeTab: TabId
-  canAdmin: boolean
+  permissions: MailPermissions
   pushStatus?: PushStatus
   theme: 'light' | 'dark'
   notices: Notice[]
@@ -73,7 +77,7 @@ const PUSH_LABELS: Record<PushStatus, string> = {
 export function AppShell({
   writing, draftTitle, onReturn,
   activeTab,
-  canAdmin,
+  permissions,
   pushStatus,
   theme,
   notices,
@@ -85,6 +89,7 @@ export function AppShell({
   onDismissNotice,
   children,
 }: AppShellProps) {
+  const { admin: canAdmin, consume: canConsume } = permissions
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
   const menuCloseRef = useRef<HTMLButtonElement | null>(null)
@@ -174,7 +179,7 @@ export function AppShell({
           </div>
           <div className="sidebar-brand-text">
             <div className="sidebar-brand-title">kemail</div>
-            <div className="sidebar-brand-role">{canAdmin ? '管理员' : '只读'}</div>
+            <div className="sidebar-brand-role">{canAdmin ? '管理员' : canConsume ? '邮件操作员' : '只读用户'}</div>
           </div>
           <button
             ref={menuCloseRef}
@@ -193,7 +198,7 @@ export function AppShell({
         }}><SquarePen size={16} /> {draftTitle ? '继续编辑' : '写邮件'}</button>}
         <nav className="sidebar-nav">
           {groups.map(({ label, items }) => {
-            const visible = items.filter(item => canAccess(item.id, canAdmin))
+            const visible = items.filter(item => canAccess(item.id, permissions))
             if (!visible.length) return null
             return <div role="group" className={label === '系统' ? 'nav-system' : undefined} aria-label={label} key={label}>
               {canAdmin && <div className="nav-heading">{label}</div>}

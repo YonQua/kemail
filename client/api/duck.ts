@@ -43,6 +43,15 @@ export interface HistoryQuery {
   cursor?: string
 }
 
+export function issueDuckMailbox(token: string, requestId: string) {
+  return apiFetch<{ mailbox: GeneratedMailbox }>(token, '/api/mailboxes', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': requestId },
+    body: JSON.stringify({ domain: 'duck.com' }),
+    signal: AbortSignal.timeout(60000),
+  })
+}
+
 export interface DuckIssue {
   operation_id: string
   duck_address: string

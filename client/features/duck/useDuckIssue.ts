@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import { ApiError } from '../../api/client'
-import { duckApi, duckError, shouldRetryDuckIssue, type DuckIssue } from '../../api/duck'
+import { duckApi, duckError, issueDuckMailbox, shouldRetryDuckIssue, type DuckIssue } from '../../api/duck'
 
 type Attempt = { id: string; owner: string }
 
@@ -19,7 +19,7 @@ function readAttempt(): Attempt | null {
   } catch { return null }
 }
 
-export function useDuckIssue(token: string | undefined, onNotify: (message: string, tone?: 'success' | 'error') => void) {
+export function useDuckIssue(token: string | undefined, canAdmin: boolean, onNotify: (message: string, tone?: 'success' | 'error') => void) {
   const [request, setRequest] = useState(() => ({ attempt: readAttempt(), busy: false }))
   const current = useRef(request)
 
@@ -27,7 +27,7 @@ export function useDuckIssue(token: string | undefined, onNotify: (message: stri
     current.current = { attempt, busy }
     setRequest(current.current)
   }, [])
-  const [issued, setIssued] = useState<DuckIssue>()
+  const [issued, setIssued] = useState<Pick<DuckIssue, 'mailbox'> & { duck_address?: string }>()
   const [version, setVersion] = useState(0)
 
   const reset = useCallback(() => {
@@ -36,7 +36,7 @@ export function useDuckIssue(token: string | undefined, onNotify: (message: stri
     setIssued(undefined)
   }, [updateRequest])
 
-  async function issue(owner: string) {
+  async function issue(owner = '') {
     if (!token || current.current.busy) return
     const prior = current.current.attempt
     const attempt = prior ?? { id: crypto.randomUUID(), owner }
@@ -47,7 +47,9 @@ export function useDuckIssue(token: string | undefined, onNotify: (message: stri
     setIssued(undefined)
     try { sessionStorage.setItem(DUCK_ATTEMPT_KEY, JSON.stringify(attempt)) } catch { /* storage unavailable */ }
     try {
-      const result = await duckApi(token).issue(id, attempt.owner || undefined)
+      const result = canAdmin
+        ? await duckApi(token).issue(id, attempt.owner || undefined)
+        : await issueDuckMailbox(token, id)
       if (current.current !== started) return
       if (typeof result.mailbox?.address !== 'string') throw new Error('Missing issued address')
       setIssued(result)
@@ -61,7 +63,7 @@ export function useDuckIssue(token: string | undefined, onNotify: (message: stri
       onNotify(error instanceof ApiError && error.status === 429 && error.retryAfterSeconds > 0
         ? `请求过于频繁，请等待 ${error.retryAfterSeconds} 秒后再试。`
         : error instanceof ApiError && error.code === 'OPERATION_CONFLICT'
-        ? '这笔申请正在处理或已有记录，请在账号管理中查看生成日志。' : duckError(error))
+        ? '这笔申请正在处理或已有记录，请联系管理员核对生成日志。' : duckError(error))
     } finally {
       if (current.current === started) {
         updateRequest(next, false)

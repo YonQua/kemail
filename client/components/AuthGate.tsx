@@ -25,7 +25,7 @@ export function AuthGate({ loading, error, onLogin }: AuthGateProps) {
           </div>
           <div>
             <h1>kemail 控制台</h1>
-            <p>输入只读或管理员 API Key 进入控制台</p>
+            <p>输入只读、消费或管理员 API Key 进入控制台</p>
           </div>
         </div>
 
@@ -66,7 +66,7 @@ export function AuthGate({ loading, error, onLogin }: AuthGateProps) {
         </button>
 
         <div className="auth-footer">
-          <span>只读密钥可查看收件箱与统计</span>
+          <span>消费密钥可查看和删除全部收件</span>
           <a href="/api-docs" target="_blank" rel="noopener noreferrer">
             公开 API 文档
           </a>

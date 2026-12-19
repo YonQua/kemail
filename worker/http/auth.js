@@ -105,14 +105,18 @@ function timingSafeBytesEqual(a, b) {
   return diff === 0
 }
 
+export function roleSecrets(env) {
+  return {
+    [API_ROLE.READ]: env.READ_API_KEY,
+    [API_ROLE.CONSUME]: env.CONSUME_API_KEY,
+    [API_ROLE.ADMIN]: env.ADMIN_API_KEY,
+  }
+}
+
 export async function resolveApiRole(token, env) {
   if (!token || !token.trim()) return null
   const tokenBytes = await computeSha256Bytes(token)
-  const candidates = [
-    [API_ROLE.READ, env.READ_API_KEY],
-    [API_ROLE.CONSUME, env.CONSUME_API_KEY],
-    [API_ROLE.ADMIN, env.ADMIN_API_KEY],
-  ]
+  const candidates = Object.entries(roleSecrets(env))
   const digests = await Promise.all(candidates.map(([, key]) => getCachedSecretDigest(key)))
   let matchedRole = null
   let matchCount = 0
@@ -204,13 +208,17 @@ export function getAuthorizedRateLimitPolicy(rateLimitClass) {
   return AUTHORIZED_RATE_LIMIT_POLICIES[rateLimitClass]
 }
 
+export function canConsume(role) {
+  return role === API_ROLE.CONSUME || role === API_ROLE.ADMIN
+}
+
 export function ensureApiRouteAccess(role, authLevel) {
   if (authLevel === API_AUTH_LEVEL.NONE || role === API_ROLE.ADMIN) return null
   if (authLevel === API_AUTH_LEVEL.ADMIN) {
     return jsonResponse({ ok: false, error: 'Admin access required' }, 403)
   }
   if (!role) return jsonResponse({ ok: false, error: 'Unauthorized' }, 401)
-  if (authLevel === API_AUTH_LEVEL.CORE ||
-      (authLevel === API_AUTH_LEVEL.READ && role === API_ROLE.READ)) return null
+  if (authLevel === API_AUTH_LEVEL.READ ||
+      (authLevel === API_AUTH_LEVEL.CONSUME && canConsume(role))) return null
   return jsonResponse({ ok: false, error: 'Forbidden' }, 403)
 }

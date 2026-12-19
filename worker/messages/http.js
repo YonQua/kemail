@@ -1,7 +1,7 @@
 import { formatMessageDetail, formatMessageSummary } from './presenter.js'
 import { parseJsonPayload, parseBooleanFlag } from '../http/request-input.js'
 import { notifyMetricsChanged, recordMailDeleted } from '../analysis/service.js'
-import { API_ROLE } from '../http/auth.js'
+import { API_ROLE, canConsume } from '../http/auth.js'
 import { MAX_BATCH_MESSAGE_IDS } from '../shared/constants.js'
 import {
   consumeLatestMessageRow,
@@ -154,7 +154,7 @@ export async function handleMessagesNextRequest({ request, env, role }) {
   if (errorResponse) return errorResponse
 
   if ((includeSource && role !== API_ROLE.ADMIN) ||
-      (effect !== 'none' && role !== API_ROLE.ADMIN && role !== API_ROLE.CONSUME)) {
+      (effect !== 'none' && !canConsume(role))) {
     return jsonResponse({ ok: false, error: 'Forbidden' }, 403)
   }
 
@@ -258,6 +258,7 @@ export async function handleAdminMessageListRequest({ env, url, role }) {
       },
       permissions: {
         admin: role === API_ROLE.ADMIN,
+        consume: canConsume(role),
       },
     })
   } catch (error) {
@@ -333,11 +334,12 @@ export async function handleAdminMessageBatchDeleteRequest({ request, env }) {
   }
 }
 
-export async function handleAdminMessageReadRequest({ request, env }) {
+export async function handleAdminMessageReadRequest({ request, env, role }) {
   const { payload, ids, errorResponse } = await parseBatchMutationPayload(request, 'Admin message read')
   if (errorResponse) return errorResponse
 
   const readValue = parseBooleanFlag(payload?.read, true)
+  if (readValue === false && role !== API_ROLE.ADMIN) return jsonResponse({ ok: false, error: 'Forbidden' }, 403)
   if (readValue == null) {
     return jsonResponse({ ok: false, error: 'Invalid read' }, 400)
   }

@@ -13,8 +13,8 @@ import {
   readStoredAuthToken,
 } from './api/client'
 import { listMessages } from './api/messages'
-import type { MailListResponse, MailQuery, Notice } from './api/types'
-import { AppShell, canAccess, type TabId } from './components/AppShell'
+import type { MailPermissions, MailListResponse, MailQuery, Notice } from './api/types'
+import { AppShell, canAccess, isTab, type TabId } from './components/AppShell'
 import { AuthGate } from './components/AuthGate'
 import { PageSkeleton } from './components/ui'
 import { InboxPage } from './features/inbox/InboxPage'
@@ -53,8 +53,8 @@ function getInitialTheme(): 'light' | 'dark' {
 
 function getInitialTab(): TabId {
   try {
-    const saved = window.sessionStorage.getItem(TAB_STORAGE_KEY) as TabId | null
-    if (saved && canAccess(saved, true)) return saved
+    const saved = window.sessionStorage.getItem(TAB_STORAGE_KEY)
+    if (saved && isTab(saved)) return saved
   } catch {
     // ignore
   }
@@ -74,7 +74,7 @@ export function App() {
     setComposer(current => current && { ...current, title })
   }, [])
   const [outboundVersion, setOutboundVersion] = useState(0)
-  const [session, setSession] = useState<{ token: string; initialPage: MailListResponse; cache: PageCache; generation: number } | null>(null)
+  const [session, setSession] = useState<{ token: string; initialPage: MailListResponse; permissions: MailPermissions; cache: PageCache; generation: number } | null>(null)
   const [authPhase, setAuthPhase] = useState<'restoring' | 'submitting' | 'idle'>('restoring')
   const [authError, setAuthError] = useState('')
 
@@ -118,7 +118,8 @@ export function App() {
     }, 5000)
   }, [session])
 
-  const duckIssuance = useDuckIssue(session?.token, notify)
+  const canAdmin = session?.permissions.admin === true
+  const duckIssuance = useDuckIssue(session?.token, canAdmin, notify)
   const { reset: resetDuckIssuance } = duckIssuance
   const clearSessionStorage = useCallback(() => {
     clearStoredAuthToken()
@@ -138,10 +139,10 @@ export function App() {
       try {
         const data = await listMessages(trimmed, '/api/admin/messages?limit=50&sort=desc')
         if (gen !== authGenRef.current) return
-        if (!data.permissions?.admin) {
-          setActiveTab((prev) => (canAccess(prev, false) ? prev : 'inbox'))
-        }
-        setSession({ token: trimmed, initialPage: data, cache: createPageCache(), generation: gen })
+        const { permissions, ...initialPage } = data
+        if (!permissions) throw new Error('未收到登录权限')
+        setActiveTab(prev => canAccess(prev, permissions) ? prev : 'inbox')
+        setSession({ token: trimmed, initialPage, permissions, cache: createPageCache(), generation: gen })
         if (!options.restore) {
           persistStoredAuthToken(trimmed)
         }
@@ -192,7 +193,7 @@ export function App() {
     setAuthError('')
   }
 
-  const sending = useSendingDomains(session?.initialPage.permissions?.admin ? session.token : undefined)
+  const sending = useSendingDomains(canAdmin ? session?.token : undefined)
 
   if (!session) {
     if (authPhase === 'restoring') {
@@ -219,8 +220,7 @@ export function App() {
     )
   }
 
-  const { token, initialPage } = session
-  const canAdmin = Boolean(initialPage.permissions?.admin)
+  const { token, initialPage, permissions } = session
   const domainsChanged = (data?: import('./api/resend').Settings) => {
     if (session.generation !== authGenRef.current) return
     if (data) sending.replace(data)
@@ -242,14 +242,14 @@ export function App() {
       writing={writing}
       draftTitle={composer?.title}
       onReturn={hideComposer}
-      canAdmin={canAdmin}
-      pushStatus={writing ? undefined : activeTab === 'duck' ? duckPushStatus : activeTab === 'inbox' ? inboxPushStatus : undefined}
+      permissions={permissions}
+      pushStatus={writing ? undefined : activeTab === 'duck' && canAdmin ? duckPushStatus : activeTab === 'inbox' ? inboxPushStatus : undefined}
       theme={theme}
       notices={notices}
       onCompose={() => compose()}
       onPreload={tab => { if (tab !== 'preferences' && tab !== 'inbox') void loaders[tab]().catch(() => {}) }}
       onSelectTab={(tab) => {
-        if (!canAccess(tab, canAdmin)) return
+        if (!canAccess(tab, permissions)) return
         hideComposer()
         setActiveTab(tab)
       }}
@@ -271,7 +271,7 @@ export function App() {
           sending={sending}
           onCompose={(mail, forward) => compose(newDraft(mail, forward))}
           token={token}
-          canAdmin={canAdmin}
+          permissions={permissions}
           active={!writing && activeTab === 'inbox'}
           refreshNonce={inboxRefreshNonce}
           initialPage={initialPage}
@@ -322,8 +322,8 @@ export function App() {
             />
           )}
 
-          {activeTab === 'duck' && canAdmin && (
-            <DuckPage visible={!writing} token={token} issuance={duckIssuance} onOpenInboxForAddress={openInboxForAddress}
+          {activeTab === 'duck' && permissions.consume && (
+            <DuckPage canAdmin={canAdmin} visible={!writing} token={token} issuance={duckIssuance} onOpenInboxForAddress={openInboxForAddress}
               onNotify={notify} dirtyVersion={statsDirtyVersion} onPushStatusChange={setDuckPushStatus} />
           )}
 
