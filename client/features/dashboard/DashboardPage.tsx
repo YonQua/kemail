@@ -38,7 +38,9 @@ export function DashboardPage({
   const [stats, setStats] = useState(cache.stats[days])
   const { summary, trend = [], senders = [], governance } = stats ?? {}
   const [loading, setLoading] = useState(true)
-  const audit = useDeletionSummary(canAdmin ? token : '', days, loading)
+  const [expanded, setExpanded] = useState(false)
+  const audit = useDeletionSummary(canAdmin ? token : '', 1, loading)
+  const period = useDeletionSummary(canAdmin ? token : '', days, loading, expanded)
   const [migrationRequired, setMigrationRequired] = useState(false)
 
   const { trendCanvasRef, sendersCanvasRef } = useDashboardCharts({ trend, senders, theme })
@@ -133,6 +135,7 @@ export function DashboardPage({
                     cache.days = range
                     setStats(cache.stats[range])
                     setLoading(true)
+                    setExpanded(false)
                     setDays(range)
                   }}
                 >
@@ -197,7 +200,14 @@ export function DashboardPage({
           </div>
         </div>}
 
-        {canAdmin && stats && <DeletionSummary summary={audit} days={days} open={openAudit}/> }
+        {canAdmin && stats && <>
+          <DeletionSummary summary={audit} days={1} open={openAudit}/>
+          <button type="button" className="btn btn-ghost" aria-expanded={expanded}
+            onClick={() => setExpanded(value => !value)}>
+            {expanded ? '收起' : '查看'}近 {days} 天删除来源分析
+          </button>
+          {expanded && <DeletionSummary summary={period} days={days} open={openAudit}/>}
+        </>}
         {!stats ? loading && <PageSkeleton /> : <div className="charts-grid">
           <div className="card">
             <div className="chart-card-head">

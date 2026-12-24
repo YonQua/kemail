@@ -939,7 +939,7 @@
     "/api/admin/governance/runs": {
       "get": {
         "summary": "查询清理执行记录",
-        "description": "仅管理员。最近 30 天。支持 from、to、source、actor_role、rule_id、cursor、limit（1–100）。支持 status、group_id。",
+        "description": "仅管理员。定时规则成功且零命中时仅更新最近结果，同组查询只返回保留的记录。最近 30 天。支持 from、to、source、actor_role、rule_id、cursor、limit（1–100）。支持 status、group_id。",
         "responses": {"200": {"description": "查询成功", "content": {"application/json": {"schema": {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "object"}}, "cursor": {"type": ["string", "null"]}}}}}}, "400": {"description": "查询参数错误"}, "403": {"description": "仅限管理员"}},
         "tags": ["admin-governance"],
         "x-permission": "admin",

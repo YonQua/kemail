@@ -38,6 +38,7 @@ export function AuditList({ view, token, refresh, navigate }: {
     </select>
   }
   return <section className="audit card">
+      {runs && <small>定时规则仅记录命中及异常，零命中结果见规则列表。手动执行与过期清理均保留记录。</small>}
       <form key={type} onSubmit={e => {
         e.preventDefault()
         const query: Filters = { ...draft, cursor: '' }
@@ -52,7 +53,7 @@ export function AuditList({ view, token, refresh, navigate }: {
         {select('source','全部来源',runs ? { rule:sources.rule, retention:sources.retention } : sources)}
         {select('actor_role','全部角色',roles)}
         {runs ? select('status','全部状态',states) :
-          <input {...field('q')} aria-label="邮件 ID 或收发地址" placeholder="邮件 ID 或收发地址" maxLength={320}/>}
+          <input {...field('q')} aria-label="邮件 ID 或收发地址" placeholder="纯数字查邮件 ID，其他查地址" maxLength={320}/>}
         <input {...field('rule_id')} aria-label="规则 ID" type="number" min="1" placeholder="规则 ID"/>
         <button className="btn btn-primary">查询</button>
         <button type="button" className="btn btn-ghost" onClick={() => show()}>重置</button>

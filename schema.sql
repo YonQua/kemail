@@ -211,6 +211,8 @@ CREATE TABLE mail_cleanup_runs (
 CREATE INDEX idx_runs_time ON mail_cleanup_runs(started_at, id);
 CREATE INDEX idx_runs_group ON mail_cleanup_runs(group_id);
 
+CREATE INDEX idx_runs_running ON mail_cleanup_runs(started_at) WHERE status='running';
+
 CREATE TABLE mail_deletion_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER NOT NULL UNIQUE,
   sender TEXT, recipient TEXT, received_at TEXT NOT NULL, deleted_at TEXT NOT NULL,
@@ -219,8 +221,8 @@ CREATE TABLE mail_deletion_events (
 );
 CREATE INDEX idx_events_time ON mail_deletion_events(deleted_at, id);
 CREATE INDEX idx_events_source ON mail_deletion_events(source, deleted_at);
-CREATE INDEX idx_events_rule ON mail_deletion_events(rule_id, deleted_at);
-CREATE INDEX idx_events_run ON mail_deletion_events(run_id);
+CREATE INDEX idx_events_rule_time ON mail_deletion_events(rule_id, deleted_at) WHERE rule_id IS NOT NULL;
+CREATE INDEX idx_events_run_time ON mail_deletion_events(run_id, deleted_at) WHERE run_id IS NOT NULL;
 CREATE INDEX idx_events_batch ON mail_deletion_events(batch_id);
 CREATE TABLE mail_audit_start (id INTEGER PRIMARY KEY CHECK(id=1), started_at TEXT NOT NULL);
 INSERT INTO mail_audit_start VALUES(1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));

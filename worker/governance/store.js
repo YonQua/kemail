@@ -193,29 +193,40 @@ export async function updateGovernanceSettings(env, input = {}) {
   return readGovernanceSettings(env)
 }
 
+export async function updateEmptyRuleResults(env, ids, triggeredAt) {
+  if (!ids.length) return
+  await runOrThrowMissingTable(env.DB.prepare(
+    `UPDATE mail_cleanup_rules SET last_run_at=?, last_match_count=0,
+       last_deleted_count=0, last_error=''
+     WHERE last_run_at<=? AND id IN (SELECT value FROM json_each(?))`
+  ).bind(triggeredAt, triggeredAt, JSON.stringify(ids)))
+}
+
 export async function updateGovernanceRulesStatus(env, payload = {}) {
-  await ensureGovernanceSettingsRow(env)
   const updatedAt = payload?.updated_at || new Date().toISOString()
   await runOrThrowMissingTable(
     env.DB.prepare(
-      `UPDATE mail_governance_settings
-       SET rules_last_run_at = ?,
-           rules_last_deleted_count = ?,
-           rules_last_rule_count = ?,
-           rules_last_error = ?
-       WHERE id = 1 AND rules_last_run_at <= ?`
+      `INSERT INTO mail_governance_settings
+         (id, retention_days, created_at, updated_at, rules_last_run_at,
+          rules_last_deleted_count, rules_last_rule_count, rules_last_error)
+       VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         rules_last_run_at = excluded.rules_last_run_at,
+         rules_last_deleted_count = excluded.rules_last_deleted_count,
+         rules_last_rule_count = excluded.rules_last_rule_count,
+         rules_last_error = excluded.rules_last_error
+       WHERE mail_governance_settings.rules_last_run_at <= excluded.rules_last_run_at`
     ).bind(
-      payload?.rules_last_run_at || '',
+      AUTO_CLEAN_DAYS, updatedAt, updatedAt,
+      payload?.rules_last_run_at || updatedAt,
       normalizeInt(payload?.rules_last_deleted_count, 0),
       normalizeInt(payload?.rules_last_rule_count, 0),
-      normalizeText(payload?.rules_last_error),
-      updatedAt
+      normalizeText(payload?.rules_last_error)
     )
   )
 }
 
 export async function updateGovernanceScheduledStatus(env, payload = {}) {
-  await ensureGovernanceSettingsRow(env)
   const updatedAt = payload?.updated_at || new Date().toISOString()
   await runOrThrowMissingTable(
     env.DB.prepare(

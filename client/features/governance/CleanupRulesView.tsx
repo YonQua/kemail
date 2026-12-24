@@ -254,6 +254,12 @@ function RuleCounts({ rule, summary, onToday }: Pick<CleanupRulesViewProps, 'sum
   return <>
     <button type="button" className="btn btn-ghost btn-sm" disabled={!summary} onClick={() => onToday(rule.id)}>今日 {count}</button>
     · 累计 {rule.total_deleted_count ?? '—'}
-    <br/>{rule.last_run_at ? formatDateFull(rule.last_run_at) : '尚未执行'}
+    <br/>{rule.last_run_at ? <>
+      {formatDateFull(rule.last_run_at)}<br/>
+      {rule.last_error
+        ? <span className="gov-inline-error">异常 · {rule.last_error}</span>
+        : <>命中 {rule.last_match_count ?? '—'}</>}
+      {' · '}删除 {rule.last_deleted_count ?? '—'}
+    </> : '尚未执行'}
   </>
 }

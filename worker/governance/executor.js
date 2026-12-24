@@ -8,6 +8,7 @@ import {
   normalizeCleanupRuleInput,
   readGovernanceSettings,
   finishRun,
+  updateEmptyRuleResults,
   updateGovernanceRulesStatus,
   updateGovernanceScheduledStatus,
 } from './store.js'
@@ -68,25 +69,33 @@ async function runCleanup(env, options, { rule, days, whereClause, params, skipp
   const started = options.triggeredAt
   const run = { id: crypto.randomUUID(), ruleId: rule?.id || null, started }
   const limit = normalizeBatchSize(options.batchSize)
+  let error = skipped && rule ? 'Rule has no matcher' : ''
+  let snapshot
+  if (!skipped) {
+    try {
+      snapshot = await env.DB.prepare(`SELECT count(*) AS n,max(id) AS high FROM emails ${whereClause}`).bind(...params).first()
+    } catch (cause) {
+      logError('Cleanup match query failed', cause)
+      error = '匹配查询失败'
+    }
+  }
+  const matched = skipped ? 0 : snapshot?.n ?? null
+  if (rule && role === 'system' && !skipped && matched === 0) {
+    return { status: 'success', match_count: 0, deleted_count: 0, skipped: false, error: '' }
+  }
   await env.DB.prepare(`INSERT INTO mail_cleanup_runs
     (id,group_id,source,actor_role,rule_id,rule_name,retention_days,started_at,status)
     VALUES(?,?,?,?,?,?,?,?,'running')`).bind(run.id, group, source, role,
       run.ruleId, rule?.name || null, days ?? null, started).run()
-  let matched = 0
   let deleted = 0
-  let error = skipped && rule ? 'Rule has no matcher' : ''
   try {
-    if (!skipped) {
-      const snapshot = await env.DB.prepare(`SELECT count(*) AS n,max(id) AS high FROM emails ${whereClause}`).bind(...params).first()
-      matched = snapshot.n
-      while (deleted < matched) {
-        const rows = await deleteSelected(env, {
-          selection: `${whereClause} AND id<=? ORDER BY received_at DESC,id DESC LIMIT ?`,
-          params: [...params, snapshot.high, limit], source, role, run,
-        })
-        deleted += rows.length
-        if (rows.length < limit) break
-      }
+    while (matched !== null && deleted < matched) {
+      const rows = await deleteSelected(env, {
+        selection: `${whereClause} AND id<=? ORDER BY received_at DESC,id DESC LIMIT ?`,
+        params: [...params, snapshot.high, limit], source, role, run,
+      })
+      deleted += rows.length
+      if (rows.length < limit) break
     }
   } catch (cause) {
     logError('Cleanup batch failed', cause)
@@ -148,6 +157,14 @@ export async function executeEnabledRules(env, rules, {
     }
   }
 
+  if (role === 'system') {
+    const ids = results.filter(item => item.status === 'success' && item.match_count === 0)
+      .map(item => item.rule_id)
+    await updateEmptyRuleResults(env, ids, triggeredAt).catch(cause => {
+      logError('Empty rule summary failed', cause)
+      errors.push('零命中规则摘要更新失败')
+    })
+  }
   const unknown = results.some(item => item.deleted_count == null)
   const deletedCount = unknown ? null : results.reduce((sum, item) => sum + item.deleted_count, 0)
   if (!unknown) await updateGovernanceRulesStatus(env, {

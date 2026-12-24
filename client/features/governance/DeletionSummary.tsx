@@ -5,17 +5,20 @@ import './audit.css'
 
 export const sources: Record<string,string> = { rule:'规则清理', retention:'过期清理', single:'单封删除', batch:'批量删除', consume:'取信删除' }
 
-export function useDeletionSummary(token: string, days: number, loading: boolean) {
+export function useDeletionSummary(token: string, days: number, loading: boolean, enabled = true) {
   const [summary, setSummary] = useState<AuditSummary | null>()
   useEffect(() => {
     setSummary(undefined)
-    if (loading || !token) return
+  }, [token, days, loading])
+  useEffect(() => {
+    if (!enabled && summary === null) setSummary(undefined)
+    if (loading || !token || !enabled || summary !== undefined) return
     const controller = new AbortController()
     auditSummary(token, days, controller.signal).then(data => {
       if (!controller.signal.aborted) setSummary(data)
     }).catch(() => { if (!controller.signal.aborted) setSummary(null) })
     return () => controller.abort()
-  }, [token, days, loading])
+  }, [token, days, loading, enabled, summary])
   return loading ? undefined : summary
 }
 

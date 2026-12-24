@@ -155,7 +155,15 @@ export function listRuns(token: string, filters: Filters, signal: AbortSignal) {
 }
 
 export function listDeletions(token: string, filters: Filters, signal: AbortSignal) {
+  const q = filters.q?.trim()
+  const query: Record<string, string | undefined> = { ...filters, q: q || undefined }
+  if (q && /^\d+$/.test(q)) {
+    const id = Number(q)
+    if (!Number.isSafeInteger(id) || id < 1) return Promise.reject(new Error('无效邮件 ID'))
+    query.message_id = String(id)
+    query.q = undefined
+  }
   return apiFetch<Page<DeletionEvent>>(token, '/api/admin/governance/deletions', {
-    signal, method: 'POST', body: JSON.stringify(filters),
+    signal, method: 'POST', body: JSON.stringify(query),
   })
 }
