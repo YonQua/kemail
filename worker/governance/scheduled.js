@@ -1,3 +1,4 @@
+import { pruneAudit } from './audit.js'
 import { exclusive, syncTeams } from '../sending/sync.js'
 import { syncDomainPool } from '../domains/service.js'
 import { notifyInbox } from '../messages/inbox-push.js'
@@ -24,14 +25,15 @@ async function runScheduledDomainSync(env) {
 }
 
 export async function runScheduled(_event, env) {
-  let totalDeleted = 0
   try {
     const outcome = await executeScheduledGovernance(env)
-    const retention = Number(outcome.retention.deleted_count)
-    const rules = Number(outcome.rules.deleted_count)
-    totalDeleted = retention + rules
-    if (totalDeleted > 0) {
+    const retention = outcome.retention.deleted_count
+    const rules = outcome.rules.deleted_count
+    if (retention !== 0 || rules !== 0) {
       console.log(`[定时治理] retention=${retention} rule_cleanup=${rules}`)
+    }
+    if (retention > 0 || outcome.rules.results.some(rule => rule.deleted_count > 0)) {
+      await notifyInbox(env, 'mail.deleted').catch(error => logError('Inbox push failed', error))
     }
   } catch (err) {
     if (err instanceof GovernanceTablesMissingError) {
@@ -41,9 +43,7 @@ export async function runScheduled(_event, env) {
     }
   }
 
-  if (totalDeleted > 0) {
-    await notifyInbox(env, 'mail.deleted').catch(error => logError('Inbox push failed', error))
-  }
+  await pruneAudit(env).catch(error => logError('Audit maintenance failed', error))
   await runScheduledDomainSync(env)
   if (env.RESEND_ENCRYPTION_KEY) {
     await exclusive(env.DB, signal => syncTeams(env, signal))

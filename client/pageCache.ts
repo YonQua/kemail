@@ -10,7 +10,7 @@ type Stats = {
 }
 
 export interface PageCache {
-  dashboard: { days: DayRange; stats: Partial<Record<DayRange, Stats>> }
+  dashboard: { version?: number; days: DayRange; stats: Partial<Record<DayRange, Stats>> }
   governance: EventTarget
   domains: { rows?: ManagedDomain[]; events: EventTarget }
   docs: {

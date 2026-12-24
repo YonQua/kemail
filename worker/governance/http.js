@@ -4,7 +4,7 @@ import { jsonResponse } from '../http/response.js'
 import {
   countCleanupRuleMatches,
   executeCleanupRule,
-  executeCleanupRules,
+  executeEnabledRules,
   executeRetentionCleanup,
 } from './executor.js'
 import {
@@ -145,10 +145,38 @@ export async function handleGovernanceStatusRequest({ env }) {
   }
 }
 
-export async function handleGovernanceRetentionRunRequest({ env }) {
+function ruleConfig({ id, name, enabled, recipient, sender_contains, subject_contains }) {
+  return { id, name, enabled, recipient, sender_contains, subject_contains }
+}
+
+async function checkConfirmation(request, expected) {
+  if (!request.body) return null
+  const input = await parseJsonPayload(request, 'Cleanup confirmation')
+  if (!input) return jsonResponse({ ok: false, error: '无效确认内容' }, 400)
+  if (!Object.hasOwn(input, 'expected')) return null
+  const actual = input.expected
+  const matches = Array.isArray(actual) && actual.length === expected.length &&
+    expected.every((item, i) => Object.keys(item).every(key => actual[i]?.[key] === item[key]))
+  return matches ? null : jsonResponse({ ok: false, error: '配置已变化，请刷新并重新确认' }, 409)
+}
+
+function cleanupResponse(result) {
+  if (result.status === 'failed' || result.status === 'unknown') {
+    const count = result.deleted_count == null ? '删除数量未知' : `已删除 ${result.deleted_count} 封`
+    return jsonResponse({ ok: false, status: result.status, result, error: `${count}，请核对执行记录` }, 500)
+  }
+  return jsonResponse({ ok: true, result })
+}
+
+export async function handleGovernanceRetentionRunRequest({ env, request }) {
   try {
-    const result = await executeRetentionCleanup(env)
-    return jsonResponse({ ok: true, result })
+    const settings = await readGovernanceSettings(env)
+    const conflict = await checkConfirmation(request, [{
+      retention_enabled: !!settings.retention_enabled, retention_days: settings.retention_days,
+    }])
+    if (conflict) return conflict
+    const result = await executeRetentionCleanup(env, { settings })
+    return cleanupResponse(result)
   } catch (error) {
     if (error instanceof GovernanceTablesMissingError) {
       return governanceMigrationRequiredResponse()
@@ -227,15 +255,13 @@ export async function handleCleanupRulePreviewRequest({ request, env }) {
   }
 }
 
-export async function handleCleanupRulesRunRequest({ env }) {
+export async function handleCleanupRulesRunRequest({ env, request }) {
   try {
-    const result = await executeCleanupRules(env, {
-      onlyEnabled: true,
-    })
-    if (result.deleted_count > 0) {
-      notifyMetricsChanged()
-    }
-    return jsonResponse({ ok: true, result })
+    const rules = (await listCleanupRules(env)).filter(rule => rule.enabled)
+    const conflict = await checkConfirmation(request, rules.map(ruleConfig))
+    if (conflict) return conflict
+    const result = await executeEnabledRules(env, rules)
+    return cleanupResponse(result)
   } catch (error) {
     if (error instanceof GovernanceTablesMissingError) {
       return governanceMigrationRequiredResponse()
@@ -293,7 +319,7 @@ export async function updateCleanupRuleRequest({ request, env, params }) {
   }
 }
 
-export async function handleCleanupRuleRunRequest({ env, params }) {
+export async function handleCleanupRuleRunRequest({ env, params, request }) {
   const id = params.id
   try {
     const rule = await selectCleanupRuleById(env, id)
@@ -301,11 +327,10 @@ export async function handleCleanupRuleRunRequest({ env, params }) {
       return jsonResponse({ ok: false, error: 'Not found' }, 404)
     }
 
+    const conflict = await checkConfirmation(request, [ruleConfig(rule)])
+    if (conflict) return conflict
     const result = await executeCleanupRule(env, rule)
-    if (result.deleted_count > 0) {
-      notifyMetricsChanged()
-    }
-    return jsonResponse({ ok: true, result })
+    return cleanupResponse(result)
   } catch (error) {
     if (error instanceof GovernanceTablesMissingError) {
       return governanceMigrationRequiredResponse()

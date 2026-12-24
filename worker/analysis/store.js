@@ -77,7 +77,7 @@ export function buildUtcDayRange(days, retentionDays = AUTO_CLEAN_DAYS) {
 }
 
 // 历史统计只在收件时递增，删除与定时清理不会回写这里，避免改写历史事实。
-export async function incrementReceivedMetrics(env, { receivedAt, sender }) {
+export function prepareReceivedMetrics(env, { receivedAt, sender }) {
   const metricDay = toUtcDay(receivedAt)
   const updatedAt = toIsoString(receivedAt)
   const normalizedSender = normalizeMetricSender(sender)
@@ -98,32 +98,7 @@ export async function incrementReceivedMetrics(env, { receivedAt, sender }) {
        updated_at = excluded.updated_at`
   ).bind(metricDay, normalizedSender, updatedAt)
 
-  if (typeof env.DB.batch === 'function') {
-    await env.DB.batch([dailyStmt, senderStmt])
-  } else {
-    await Promise.all([dailyStmt.run(), senderStmt.run()])
-  }
-}
-
-export async function incrementDeletedMetrics(env, delta, deletedAt = new Date().toISOString()) {
-  if (!env?.DB || delta <= 0) return
-
-  const metricDay = toUtcDay(deletedAt)
-  const updatedAt = toIsoString(deletedAt)
-  try {
-    await env.DB.prepare(
-      `INSERT INTO mail_daily_metrics (day, received_total, deleted_total, updated_at)
-       VALUES (?, 0, ?, ?)
-       ON CONFLICT(day) DO UPDATE SET
-         deleted_total = mail_daily_metrics.deleted_total + excluded.deleted_total,
-         updated_at = excluded.updated_at`
-    )
-      .bind(metricDay, delta, updatedAt)
-      .run()
-  } catch (error) {
-    if (String(error?.message || '').includes('no such table: mail_daily_metrics')) return
-    throw error
-  }
+  return [dailyStmt, senderStmt]
 }
 
 export async function readCurrentMailboxSummary(env) {

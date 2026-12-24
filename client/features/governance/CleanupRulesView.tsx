@@ -1,3 +1,5 @@
+import type { AuditSummary } from '../../api/governance'
+import { formatDateFull } from '../../api/client'
 import { Pencil, Play, Power, Trash2 } from 'lucide-react'
 import type { CleanupRule } from '../../api/types'
 import { TableRowsSkeleton } from '../../components/ui'
@@ -11,6 +13,8 @@ export function formatRuleConditions(rule: CleanupRule): string[] {
 }
 
 interface CleanupRulesViewProps {
+  summary?: AuditSummary
+  onToday: (id:number) => void
   rules: CleanupRule[]
   totalRulesCount: number
   loading: boolean
@@ -25,7 +29,7 @@ interface CleanupRulesViewProps {
 }
 
 export function CleanupRulesView({
-  rules,
+  rules, summary, onToday,
   totalRulesCount,
   loading,
   runningAllRules,
@@ -66,7 +70,7 @@ export function CleanupRulesView({
               <th>规则名称</th>
               <th>匹配条件</th>
               <th>状态</th>
-              <th>最近结果</th>
+              <th>删除数量 / 最近执行</th>
               <th style={{ textAlign: 'right' }}>操作</th>
             </tr>
           </thead>
@@ -117,7 +121,7 @@ export function CleanupRulesView({
                       </button>
                     </td>
                     <td className="tabular" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      命中 {rule.last_match_count || 0} · 删除 {rule.last_deleted_count || 0}
+                      <RuleCounts rule={rule} summary={summary} onToday={onToday}/>
                     </td>
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                       <div style={{ display: 'inline-flex', gap: 4 }}>
@@ -195,7 +199,7 @@ export function CleanupRulesView({
 
                 <div className="gov-rule-card-foot">
                   <span className="gov-rule-card-stats tabular">
-                    命中 {rule.last_match_count || 0} · 删除 {rule.last_deleted_count || 0}
+                    <RuleCounts rule={rule} summary={summary} onToday={onToday}/>
                   </span>
                   <div className="gov-rule-card-actions">
                     <button
@@ -243,4 +247,13 @@ export function CleanupRulesView({
       </div>
     </>
   )
+}
+
+function RuleCounts({ rule, summary, onToday }: Pick<CleanupRulesViewProps, 'summary' | 'onToday'> & {rule: CleanupRule}) {
+  const count = summary?.rules[rule.id] ?? (summary && !summary.missing ? 0 : '—')
+  return <>
+    <button type="button" className="btn btn-ghost btn-sm" disabled={!summary} onClick={() => onToday(rule.id)}>今日 {count}</button>
+    · 累计 {rule.total_deleted_count ?? '—'}
+    <br/>{rule.last_run_at ? formatDateFull(rule.last_run_at) : '尚未执行'}
+  </>
 }

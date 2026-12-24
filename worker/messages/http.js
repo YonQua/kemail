@@ -1,12 +1,11 @@
+import { deleteById, deleteByIds } from './deletion.js'
 import { formatMessageDetail, formatMessageSummary } from './presenter.js'
 import { parseJsonPayload, parseBooleanFlag } from '../http/request-input.js'
-import { notifyMetricsChanged, recordMailDeleted } from '../analysis/service.js'
+import { notifyMetricsChanged } from '../analysis/service.js'
 import { API_ROLE, canConsume } from '../http/auth.js'
 import { MAX_BATCH_MESSAGE_IDS } from '../shared/constants.js'
 import {
   consumeLatestMessageRow,
-  deleteMessageById,
-  deleteMessagesByIdsReturning,
   isMessagesTableMissing,
   readMessagePage,
   readLatestMessageId,
@@ -162,15 +161,14 @@ export async function handleMessagesNextRequest({ request, env, role }) {
     const row = await consumeLatestMessageRow(env, {
       filters,
       effect,
+      role,
       includeSource,
     })
     if (!row) {
       return jsonResponse({ ok: true, message: null })
     }
 
-    if (effect === 'delete') {
-      await recordMailDeleted(env, 1)
-    } else if (effect !== 'none') {
+    if (effect === 'mark_read') {
       notifyMetricsChanged()
     }
 
@@ -286,14 +284,12 @@ export async function getAdminMessage({ env, params, role }) {
   }
 }
 
-export async function deleteAdminMessage({ env, params }) {
+export async function deleteAdminMessage({ env, params, role }) {
   const id = params.id
   try {
-    const result = await deleteMessageById(env, id)
-    const deleted = Number(result?.meta?.changes ?? 0)
+    const { length: deleted } = await deleteById(env, id, role)
     if (deleted === 0) return jsonResponse({ ok: false, error: 'Not found' }, 404)
 
-    await recordMailDeleted(env, deleted)
     return jsonResponse({ ok: true, deleted: String(id) })
   } catch (error) {
     if (isMessagesTableMissing(error)) {
@@ -304,17 +300,13 @@ export async function deleteAdminMessage({ env, params }) {
   }
 }
 
-export async function handleAdminMessageBatchDeleteRequest({ request, env }) {
+export async function handleAdminMessageBatchDeleteRequest({ request, env, role }) {
   const { ids, errorResponse } = await parseBatchMutationPayload(request, 'Admin message batch delete')
   if (errorResponse) return errorResponse
 
   try {
-    const deletedIds = await deleteMessagesByIdsReturning(env, ids)
-    const deletedSet = new Set(deletedIds)
-
-    if (deletedIds.length > 0) {
-      await recordMailDeleted(env, deletedIds.length)
-    }
+    const rows = await deleteByIds(env, ids, role)
+    const deletedSet = new Set(rows.map(row => row.id))
 
     const deleted = ids.filter((id) => deletedSet.has(id)).map((id) => String(id))
     const missing = ids.filter((id) => !deletedSet.has(id)).map((id) => String(id))

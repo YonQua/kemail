@@ -201,3 +201,26 @@ WHERE a.enabled = 1 AND b.paused = 0 AND i.status = 'verified'
     SELECT 1 FROM managed_domains d
     WHERE lower(d.domain) = b.domain AND d.zone_status = 'active'
   );
+
+CREATE TABLE mail_cleanup_runs (
+  id TEXT PRIMARY KEY, group_id TEXT NOT NULL, source TEXT NOT NULL,
+  actor_role TEXT NOT NULL, rule_id INTEGER, rule_name TEXT, retention_days INTEGER,
+  started_at TEXT NOT NULL, finished_at TEXT, status TEXT NOT NULL,
+  match_count INTEGER, deleted_count INTEGER NOT NULL DEFAULT 0, error TEXT
+);
+CREATE INDEX idx_runs_time ON mail_cleanup_runs(started_at, id);
+CREATE INDEX idx_runs_group ON mail_cleanup_runs(group_id);
+
+CREATE TABLE mail_deletion_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER NOT NULL UNIQUE,
+  sender TEXT, recipient TEXT, received_at TEXT NOT NULL, deleted_at TEXT NOT NULL,
+  source TEXT NOT NULL, actor_role TEXT NOT NULL, run_id TEXT, rule_id INTEGER,
+  batch_id TEXT NOT NULL
+);
+CREATE INDEX idx_events_time ON mail_deletion_events(deleted_at, id);
+CREATE INDEX idx_events_source ON mail_deletion_events(source, deleted_at);
+CREATE INDEX idx_events_rule ON mail_deletion_events(rule_id, deleted_at);
+CREATE INDEX idx_events_run ON mail_deletion_events(run_id);
+CREATE INDEX idx_events_batch ON mail_deletion_events(batch_id);
+CREATE TABLE mail_audit_start (id INTEGER PRIMARY KEY CHECK(id=1), started_at TEXT NOT NULL);
+INSERT INTO mail_audit_start VALUES(1, strftime('%Y-%m-%dT%H:%M:%fZ','now'));

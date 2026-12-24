@@ -59,22 +59,22 @@ export interface OpenApiDoc {
   }
 }
 
-export function getAnalysisSummary(token: string, signal?: AbortSignal) {
-  return apiFetch<{ summary?: AnalysisSummary }>(token, '/api/analysis/summary', { signal })
+export function getAnalysisSummary(token: string, signal?: AbortSignal, fresh = false) {
+  return apiFetch<{ summary?: AnalysisSummary }>(token, `/api/analysis/summary${fresh ? '?fresh=1' : ''}`, { signal })
 }
 
-export function getAnalysisTrend(token: string, days: number, signal?: AbortSignal) {
+export function getAnalysisTrend(token: string, days: number, signal?: AbortSignal, fresh = false) {
   return apiFetch<{ trend?: { series?: TrendPoint[] } }>(
     token,
-    `/api/analysis/trend?days=${days}`,
+    `/api/analysis/trend?days=${days}${fresh ? '&fresh=1' : ''}`,
     { signal }
   )
 }
 
-export function getAnalysisSenders(token: string, days: number, limit = 6, signal?: AbortSignal) {
+export function getAnalysisSenders(token: string, days: number, limit = 6, signal?: AbortSignal, fresh = false) {
   return apiFetch<{ senders?: SenderBucket[] }>(
     token,
-    `/api/analysis/senders?limit=${limit}&days=${days}`,
+    `/api/analysis/senders?limit=${limit}&days=${days}${fresh ? '&fresh=1' : ''}`,
     { signal }
   )
 }

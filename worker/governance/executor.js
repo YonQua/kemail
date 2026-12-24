@@ -1,15 +1,13 @@
 import { AUTO_CLEAN_DAYS, DAY_IN_MS, DEFAULT_CLEANUP_RULE_DELETE_BATCH_SIZE } from '../shared/constants.js'
-import { recordMailDeleted } from '../analysis/service.js'
+import { deleteSelected } from '../messages/deletion.js'
 import { messageContains } from '../messages/query.js'
-import { MESSAGE_TABLE, deleteMessagesBefore, deleteMessagesByIds } from '../messages/store.js'
+import { MESSAGE_TABLE } from '../messages/store.js'
 import {
   hasCleanupRuleMatcher,
   listCleanupRules,
   normalizeCleanupRuleInput,
   readGovernanceSettings,
-  selectCleanupRuleById,
-  updateCleanupRuleRunStatus,
-  updateGovernanceRetentionStatus,
+  finishRun,
   updateGovernanceRulesStatus,
   updateGovernanceScheduledStatus,
 } from './store.js'
@@ -54,17 +52,6 @@ async function countEmailsByWhereClause(env, whereClause, params) {
   return Number(row?.total || 0)
 }
 
-async function listEmailIdsByWhereClause(env, whereClause, params, limit) {
-  const out = await env.DB.prepare(
-    `SELECT id FROM ${MESSAGE_TABLE} ${whereClause} ORDER BY received_at DESC, id DESC LIMIT ?`
-  )
-    .bind(...params, limit)
-    .all()
-  return (out.results || [])
-    .map((row) => Number(row?.id || 0))
-    .filter((id) => Number.isFinite(id) && id > 0)
-}
-
 export async function countCleanupRuleMatches(env, rule) {
   const normalizedRule = normalizeCleanupRuleInput(rule)
   if (!hasCleanupRuleMatcher(normalizedRule)) {
@@ -74,172 +61,86 @@ export async function countCleanupRuleMatches(env, rule) {
   return countEmailsByWhereClause(env, whereClause, params)
 }
 
-export async function executeRetentionCleanup(env, options = {}) {
-  const settings = options?.settings || (await readGovernanceSettings(env))
-  const triggeredAt = options?.triggeredAt || new Date().toISOString()
-  const retentionEnabled = settings.retention_enabled ? 1 : 0
-  const retentionDays = settings.retention_days || AUTO_CLEAN_DAYS
-  const cutoffIso = new Date(Date.now() - retentionDays * DAY_IN_MS).toISOString()
-
-  if (!retentionEnabled) {
-    await updateGovernanceRetentionStatus(env, {
-      retention_last_run_at: triggeredAt,
-      retention_last_deleted_count: 0,
-      retention_last_error: '',
-      updated_at: triggeredAt,
-    })
-    return {
-      triggered_at: triggeredAt,
-      retention_enabled: 0,
-      retention_days: retentionDays,
-      cutoff_iso: cutoffIso,
-      deleted_count: 0,
-      skipped: true,
+async function runCleanup(env, options, { rule, days, whereClause, params, skipped }) {
+  const group = options.groupId || crypto.randomUUID()
+  const role = options.role || 'admin'
+  const source = rule ? 'rule' : 'retention'
+  const started = options.triggeredAt
+  const run = { id: crypto.randomUUID(), ruleId: rule?.id || null, started }
+  const limit = normalizeBatchSize(options.batchSize)
+  await env.DB.prepare(`INSERT INTO mail_cleanup_runs
+    (id,group_id,source,actor_role,rule_id,rule_name,retention_days,started_at,status)
+    VALUES(?,?,?,?,?,?,?,?,'running')`).bind(run.id, group, source, role,
+      run.ruleId, rule?.name || null, days ?? null, started).run()
+  let matched = 0
+  let deleted = 0
+  let error = skipped && rule ? 'Rule has no matcher' : ''
+  try {
+    if (!skipped) {
+      const snapshot = await env.DB.prepare(`SELECT count(*) AS n,max(id) AS high FROM emails ${whereClause}`).bind(...params).first()
+      matched = snapshot.n
+      while (deleted < matched) {
+        const rows = await deleteSelected(env, {
+          selection: `${whereClause} AND id<=? ORDER BY received_at DESC,id DESC LIMIT ?`,
+          params: [...params, snapshot.high, limit], source, role, run,
+        })
+        deleted += rows.length
+        if (rows.length < limit) break
+      }
     }
+  } catch (cause) {
+    logError('Cleanup batch failed', cause)
+    error = '清理中断，请核对已提交数量'
   }
+  const status = skipped ? 'skipped' : error ? 'failed' : 'success'
+  const result = await finishRun(env, run, matched, status, error)
+  return { ...result, run_id: run.id, match_count: matched, skipped: !!skipped }
+}
 
-  const result = await deleteMessagesBefore(env, cutoffIso)
-  const deletedCount = Number(result?.meta?.changes || 0)
-  await recordMailDeleted(env, deletedCount, triggeredAt)
-
-  await updateGovernanceRetentionStatus(env, {
-    retention_last_run_at: triggeredAt,
-    retention_last_deleted_count: deletedCount,
-    retention_last_error: '',
-    updated_at: triggeredAt,
+export async function executeRetentionCleanup(env, options = {}) {
+  const settings = options.settings || await readGovernanceSettings(env)
+  const triggeredAt = options.triggeredAt || new Date().toISOString()
+  const days = settings.retention_days || AUTO_CLEAN_DAYS
+  const cutoff = new Date(Date.parse(triggeredAt) - days * DAY_IN_MS).toISOString()
+  const result = await runCleanup(env, { ...options, triggeredAt }, {
+    days, whereClause: 'WHERE received_at < ?', params: [cutoff], skipped: !settings.retention_enabled,
   })
-
-  return {
-    triggered_at: triggeredAt,
-    retention_enabled: 1,
-    retention_days: retentionDays,
-    cutoff_iso: cutoffIso,
-    deleted_count: deletedCount,
-    skipped: false,
-  }
+  return { ...result, triggered_at: triggeredAt, retention_enabled: settings.retention_enabled, retention_days: days, cutoff_iso: cutoff }
 }
 
 export async function executeCleanupRule(env, rule, options = {}) {
-  const triggeredAt = options?.triggeredAt || new Date().toISOString()
-  const batchSize = normalizeBatchSize(options?.batchSize)
-  const persistRuleStatus = options?.persistRuleStatus !== false
-  const normalizedRule = normalizeCleanupRuleInput(rule)
-
-  if (!hasCleanupRuleMatcher(normalizedRule)) {
-    const emptyResult = {
-      rule_id: Number(rule?.id || 0),
-      rule_name: normalizedRule.name,
-      match_count: 0,
-      deleted_count: 0,
-      triggered_at: triggeredAt,
-      skipped: true,
-      error: 'Rule has no matcher',
-    }
-    if (persistRuleStatus && rule?.id) {
-      await updateCleanupRuleRunStatus(env, rule.id, {
-        last_run_at: triggeredAt,
-        last_match_count: 0,
-        last_deleted_count: 0,
-        total_deleted_increment: 0,
-        last_error: emptyResult.error,
-        updated_at: triggeredAt,
-      })
-    }
-    return emptyResult
-  }
-
-  const { whereClause, params } = buildCleanupRuleWhere(normalizedRule)
-  const matchCount = await countEmailsByWhereClause(env, whereClause, params)
-  let deletedCount = 0
-
-  while (true) {
-    const ids = await listEmailIdsByWhereClause(env, whereClause, params, batchSize)
-    if (ids.length === 0) break
-    const result = await deleteMessagesByIds(env, ids)
-    deletedCount += Number(result?.meta?.changes || 0)
-    if (ids.length < batchSize) break
-  }
-
-  await recordMailDeleted(env, deletedCount, triggeredAt)
-  if (persistRuleStatus && rule?.id) {
-    await updateCleanupRuleRunStatus(env, rule.id, {
-      last_run_at: triggeredAt,
-      last_match_count: matchCount,
-      last_deleted_count: deletedCount,
-      total_deleted_increment: deletedCount,
-      last_error: '',
-      updated_at: triggeredAt,
-    })
-  }
-
-  return {
-    rule_id: Number(rule?.id || 0),
-    rule_name: normalizedRule.name,
-    match_count: matchCount,
-    deleted_count: deletedCount,
-    triggered_at: triggeredAt,
-    skipped: false,
-    error: '',
-  }
+  const triggeredAt = options.triggeredAt || new Date().toISOString()
+  if (!rule.id) throw new Error('Expected a stored rule')
+  const normalized = normalizeCleanupRuleInput(rule)
+  const skipped = !hasCleanupRuleMatcher(normalized)
+  const result = await runCleanup(env, { ...options, triggeredAt }, { rule, skipped, ...buildCleanupRuleWhere(normalized) })
+  return { ...result, rule_id: rule.id, rule_name: normalized.name, triggered_at: triggeredAt }
 }
 
-export async function executeCleanupRules(env, options = {}) {
-  const triggeredAt = options?.triggeredAt || new Date().toISOString()
-  const onlyEnabled = options?.onlyEnabled !== false
-  const batchSize = normalizeBatchSize(options?.batchSize)
-  const requestedRuleId = Number(options?.ruleId || 0)
-  const selectedRule =
-    requestedRuleId > 0 ? await selectCleanupRuleById(env, requestedRuleId) : null
-
-  if (requestedRuleId > 0 && !selectedRule) {
-    return {
-      triggered_at: triggeredAt,
-      rule_count: 0,
-      deleted_count: 0,
-      errors: [],
-      results: [],
-    }
-  }
-
-  const rules = selectedRule
-    ? [selectedRule]
-    : (await listCleanupRules(env)).filter((rule) => (onlyEnabled ? rule.enabled : true))
-
-  return executeRuleList(env, rules, { triggeredAt, batchSize })
-}
-
-async function executeRuleList(env, rules, { triggeredAt, batchSize }) {
+export async function executeEnabledRules(env, rules, {
+  triggeredAt = new Date().toISOString(), groupId = crypto.randomUUID(), role = 'admin',
+} = {}) {
   const results = []
   const errors = []
-  let deletedCount = 0
 
   for (const rule of rules) {
     try {
       const result = await executeCleanupRule(env, rule, {
         triggeredAt,
-        batchSize,
-        persistRuleStatus: true,
+        role, groupId,
       })
-      deletedCount += result.deleted_count
+      if (result.error) errors.push(result.error)
       results.push(result)
     } catch (error) {
-      const message = String(error?.message || 'Unknown error')
-      errors.push(`${rule.name || `rule-${rule.id}`}: ${message}`)
-      if (rule?.id) {
-        await updateCleanupRuleRunStatus(env, rule.id, {
-          last_run_at: triggeredAt,
-          last_match_count: 0,
-          last_deleted_count: 0,
-          total_deleted_increment: 0,
-          last_error: message,
-          updated_at: triggeredAt,
-        })
-      }
+      logError('Rule execution failed', error)
+      const message = '规则执行异常，请查阅执行记录'
+      errors.push(message)
       results.push({
         rule_id: Number(rule?.id || 0),
         rule_name: rule?.name || '',
-        match_count: 0,
-        deleted_count: 0,
+        status: 'unknown',
+        match_count: null,
+        deleted_count: null,
         triggered_at: triggeredAt,
         skipped: false,
         error: message,
@@ -247,15 +148,19 @@ async function executeRuleList(env, rules, { triggeredAt, batchSize }) {
     }
   }
 
-  await updateGovernanceRulesStatus(env, {
+  const unknown = results.some(item => item.deleted_count == null)
+  const deletedCount = unknown ? null : results.reduce((sum, item) => sum + item.deleted_count, 0)
+  if (!unknown) await updateGovernanceRulesStatus(env, {
     rules_last_run_at: triggeredAt,
     rules_last_deleted_count: deletedCount,
     rules_last_rule_count: results.length,
     rules_last_error: errors.join(' | '),
     updated_at: triggeredAt,
-  })
+  }).catch(() => errors.push('任务摘要更新失败'))
 
   return {
+    status: results.some(item => item.status === 'unknown') ? 'unknown'
+      : errors.length ? (deletedCount ? 'partial' : 'failed') : 'success',
     triggered_at: triggeredAt,
     rule_count: results.length,
     deleted_count: deletedCount,
@@ -270,15 +175,16 @@ export async function executeScheduledGovernance(env, options = {}) {
   const settings = await readGovernanceSettings(env)
   try {
     const enabledRules = (await listCleanupRules(env)).filter((rule) => rule.enabled)
-    const retention = await executeRetentionCleanup(env, { settings, triggeredAt })
-    const rules = await executeRuleList(env, enabledRules, {
+    const groupId = crypto.randomUUID()
+    const retention = await executeRetentionCleanup(env, { settings, triggeredAt, groupId, role: 'system' })
+    const rules = await executeEnabledRules(env, enabledRules, {
       triggeredAt,
-      batchSize: DEFAULT_CLEANUP_RULE_DELETE_BATCH_SIZE,
+      groupId, role: 'system',
     })
 
     await updateGovernanceScheduledStatus(env, {
       scheduled_last_run_at: triggeredAt,
-      scheduled_last_error: '',
+      scheduled_last_error: [retention.error, ...rules.errors].filter(Boolean).join(' | '),
       updated_at: triggeredAt,
     })
 

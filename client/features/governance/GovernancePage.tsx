@@ -1,3 +1,6 @@
+import type { AuditView, Filters } from '../../api/governance'
+import { DeletionSummary, snapshot, useDeletionSummary } from './DeletionSummary'
+import { AuditList } from './AuditList'
 import type { PageCache } from '../../pageCache'
 import { usePageRead, usePageReload } from '../../hooks/usePageRead'
 import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -21,6 +24,7 @@ import { CleanupRulesView, formatRuleConditions } from './CleanupRulesView'
 import { RetentionPolicyCard } from './RetentionPolicyCard'
 
 interface GovernancePageProps {
+  initialFilters?: Filters
   cache: PageCache['governance']
   token: string
   onInboxChanged: () => void
@@ -36,16 +40,20 @@ function getNextHourlyRunLabel(): string {
   return formatDateShort(next.toISOString())
 }
 
-export function GovernancePage({ cache, token, onInboxChanged, onNotify }: GovernancePageProps) {
+export function GovernancePage({ initialFilters, cache, token, onInboxChanged, onNotify }: GovernancePageProps) {
   const { begin: beginRead } = usePageRead()
   const [savedSettings, setSavedSettings] = useState<GovernanceSettings | null>(null)
   const [draftEnabled, setDraftEnabled] = useState(true)
   const [daysInput, setDaysInput] = useState('3')
   const [status, setStatus] = useState<GovernanceStatus | null>(null)
+  const [view, setView] = useState<AuditView>(initialFilters
+    ? { type: 'deletions', filters: initialFilters } : { type: 'overview' })
+  const open = (filters: Filters) => setView({ type: 'deletions', filters })
   const [rules, setRules] = useState<CleanupRule[]>([])
   const [settingsReady, setSettingsReady] = useState(false)
   const [rulesReady, setRulesReady] = useState(false)
   const [loading, setLoading] = useState(true)
+  const summary = useDeletionSummary(token, 1, loading)
   const [migrationRequired, setMigrationRequired] = useState(false)
   const [savingSettings, setSavingSettings] = useState(false)
   const [runningRetention, setRunningRetention] = useState(false)
@@ -143,6 +151,31 @@ export function GovernancePage({ cache, token, onInboxChanged, onNotify }: Gover
     })
   }, [rules, ruleSearch, ruleStatusFilter])
 
+  async function performCleanup(
+    execute: () => ReturnType<typeof runRetentionCleanup>,
+    setBusy: (busy: boolean) => void,
+    success: (deleted: number) => string
+  ) {
+    setBusy(true)
+    try {
+      const { result } = await execute()
+      const failures = result.errors?.length || Number(!!result.error)
+      if (result.skipped) {
+        onNotify(result.error || '保留策略已停用，本次未执行清理')
+      } else if (failures) {
+        onNotify(`清理出现 ${failures} 项异常，已删除 ${result.deleted_count} 封，请查看执行记录`, 'error')
+      } else {
+        onNotify(success(result.deleted_count), 'success')
+      }
+    } catch (err) {
+      onNotify(`执行失败: ${(err as Error).message}`, 'error')
+    } finally {
+      setBusy(false)
+      onInboxChanged()
+      invalidate()
+    }
+  }
+
   const parsedDays = Number(daysInput)
   const isDaysValid =
     daysInput.trim() !== '' &&
@@ -188,32 +221,13 @@ export function GovernancePage({ cache, token, onInboxChanged, onNotify }: Gover
       description: `立即按已保存的保留策略（保留最近 ${savedSettings.retention_days} 天）清理过期邮件吗？已删除的邮件不可恢复。${unsavedHint}`,
       confirmLabel: '立即清理',
       tone: 'danger',
-      onConfirm: async () => {
-        setRunningRetention(true)
-        try {
-          const { settings } = await getGovernanceSettings(token)
-          if (!settings || settings.retention_days !== savedSettings.retention_days ||
-              Boolean(settings.retention_enabled) !== savedSettings.retention_enabled) {
-            invalidate()
-            onNotify('保留策略已变化，请核对后重新执行', 'error')
-            return
-          }
-          const data = await runRetentionCleanup(token)
-          const deleted = data.result?.deleted_count || 0
-          onNotify(
-            deleted > 0
-              ? `过期清理完成，已删除 ${deleted} 封过期邮件`
-              : '过期清理完成，当前没有超过保留天数的邮件',
-            'success'
-          )
-          onInboxChanged()
-          invalidate()
-        } catch (err) {
-          onNotify(`执行失败: ${(err as Error).message}`, 'error')
-        } finally {
-          setRunningRetention(false)
-        }
-      },
+      onConfirm: () => performCleanup(
+        () => runRetentionCleanup(token, savedSettings),
+        setRunningRetention,
+        deleted => deleted > 0
+          ? `过期清理完成，已删除 ${deleted} 封过期邮件`
+          : '过期清理完成，当前没有超过保留天数的邮件'
+      ),
     })
   }
 
@@ -223,31 +237,13 @@ export function GovernancePage({ cache, token, onInboxChanged, onNotify }: Gover
       description: `即将依次执行当前已启用的 ${enabledRulesCount} 条清理规则，命中的邮件将被永久删除且不可恢复。是否继续？`,
       confirmLabel: `执行 ${enabledRulesCount} 条规则`,
       tone: 'danger',
-      onConfirm: async () => {
-        setRunningAllRules(true)
-        try {
-          const latest = await listCleanupRules(token)
-          if (JSON.stringify(latest.rules) !== JSON.stringify(rules)) {
-            invalidate()
-            onNotify('清理规则已变化，请核对后重新执行', 'error')
-            return
-          }
-          const data = await runAllCleanupRules(token)
-          const deleted = data.result?.deleted_count || 0
-          onNotify(
-            deleted > 0
-              ? `规则清理完成（执行 ${enabledRulesCount} 条规则），共删除 ${deleted} 封邮件`
-              : `规则清理完成（执行 ${enabledRulesCount} 条规则），未命中可删除邮件`,
-            'success'
-          )
-          onInboxChanged()
-          invalidate()
-        } catch (err) {
-          onNotify(`执行失败: ${(err as Error).message}`, 'error')
-        } finally {
-          setRunningAllRules(false)
-        }
-      },
+      onConfirm: () => performCleanup(
+        () => runAllCleanupRules(token, rules),
+        setRunningAllRules,
+        deleted => deleted > 0
+          ? `规则清理完成（执行 ${enabledRulesCount} 条规则），共删除 ${deleted} 封邮件`
+          : `规则清理完成（执行 ${enabledRulesCount} 条规则），未命中可删除邮件`
+      ),
     })
   }
 
@@ -258,25 +254,13 @@ export function GovernancePage({ cache, token, onInboxChanged, onNotify }: Gover
       description: `将按条件（${conds}）扫描并永久删除命中邮件，是否立即执行？`,
       confirmLabel: '立即执行',
       tone: 'danger',
-      onConfirm: async () => {
-        setRunningRuleIds((prev) => ({ ...prev, [rule.id]: true }))
-        try {
-          const data = await runCleanupRule(token, rule.id)
-          const deleted = data.result?.deleted_count || 0
-          onNotify(
-            deleted > 0
-              ? `规则「${rule.name}」执行完成，删除 ${deleted} 封邮件`
-              : `规则「${rule.name}」执行完成，未命中邮件`,
-            'success'
-          )
-          onInboxChanged()
-          invalidate()
-        } catch (err) {
-          onNotify(`规则执行失败: ${(err as Error).message}`, 'error')
-        } finally {
-          setRunningRuleIds((prev) => ({ ...prev, [rule.id]: false }))
-        }
-      },
+      onConfirm: () => performCleanup(
+        () => runCleanupRule(token, rule),
+        busy => setRunningRuleIds(prev => ({ ...prev, [rule.id]: busy })),
+        deleted => deleted > 0
+          ? `规则「${rule.name}」执行完成，删除 ${deleted} 封邮件`
+          : `规则「${rule.name}」执行完成，未命中邮件`
+      ),
     })
   }
 
@@ -372,7 +356,15 @@ export function GovernancePage({ cache, token, onInboxChanged, onNotify }: Gover
           </div>
         </div>
 
-        {migrationRequired ? (
+        <DeletionSummary days={1} summary={summary} open={open}/>
+        <div className="segmented" style={{ alignSelf: 'flex-start', maxWidth: '100%', overflow: 'auto' }}>
+          {(['overview','runs','deletions'] as const).map((type,i) =>
+            <button key={type} className={view.type === type ? 'active' : ''} aria-pressed={view.type === type}
+              onClick={() => setView(type === 'overview' ? {type} : {type, filters:{}})}>
+              {['清理策略与规则','执行记录','删除明细'][i]}
+            </button>)}
+        </div>
+        {view.type !== 'overview' ? <AuditList view={view} token={token} refresh={loading} navigate={setView}/> : migrationRequired ? (
           <div className="card">
             <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
               邮件治理相关表尚未初始化，请对照 schema.sql 核对 D1 表结构
@@ -474,6 +466,8 @@ export function GovernancePage({ cache, token, onInboxChanged, onNotify }: Gover
             <fieldset className="gov-controls" disabled={rulesLocked}>
               <CleanupRulesView
                 rules={filteredRules}
+                summary={summary ?? undefined}
+                onToday={id => summary && open({ ...snapshot(summary), rule_id: String(id) })}
                 totalRulesCount={rules.length}
                 loading={loading}
                 runningAllRules={runningAllRules}

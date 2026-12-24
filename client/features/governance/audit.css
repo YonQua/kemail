@@ -1,0 +1,16 @@
+.audit { display:grid; gap:14px; grid-template-columns:minmax(0,1fr); }
+.audit .card-title { margin:0; }
+.audit-counts { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:8px; }
+.audit-counts button { background:var(--bg-hover); color:inherit; text-align:left; padding:12px; border:1px solid transparent; border-radius:8px; cursor:pointer; }
+.audit-counts button:hover { border-color:currentColor; }
+.audit-counts strong { display:block; font-size:20px; margin-top:6px; }
+.audit small,.audit-row { color:var(--text-secondary); line-height:1.7; }
+.audit form { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.audit input,.audit select { border:1px solid #8796a559; border-radius:6px; background:inherit; color:inherit; padding:7px; max-width:100%; }
+.audit input[type=number] { width:90px; }
+.audit-row { display:grid; grid-template-columns:1fr 2fr 1fr; gap:8px; border-top:1px solid #8796a530; padding-top:12px; overflow-wrap:anywhere; }
+.audit-row span:last-child { text-align:right; }
+@media(max-width:760px) {
+  .audit-row { grid-template-columns:1fr; }
+  .audit-row span:last-child { text-align:left; }
+}

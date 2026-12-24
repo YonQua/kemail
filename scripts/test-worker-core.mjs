@@ -1,3 +1,4 @@
+import { schema, wrapD1 } from './test-d1.mjs'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
@@ -14,97 +15,12 @@ const KEYS = {
   admin: 'test-admin-key-3',
 }
 
-function createSqliteDb({ includeEmails = true, includeDomains = true, includeMetrics = false } = {}) {
+function createSqliteDb({ includeEmails = true, includeDomains = true } = {}) {
   const db = new DatabaseSync(':memory:')
-  if (includeEmails) {
-    db.exec(`
-      CREATE TABLE emails (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        recipient TEXT NOT NULL,
-        sender TEXT NOT NULL,
-        original_sender TEXT,
-        original_recipient TEXT,
-        subject TEXT NOT NULL DEFAULT '',
-        preview_text TEXT NOT NULL DEFAULT '',
-        text_body TEXT NOT NULL DEFAULT '',
-        html_body TEXT NOT NULL DEFAULT '',
-        raw_source TEXT NOT NULL DEFAULT '',
-        headers_json TEXT NOT NULL DEFAULT '[]',
-        attachments_json TEXT NOT NULL DEFAULT '[]',
-        artifacts_json TEXT NOT NULL DEFAULT '{"codes":[]}',
-        source_available INTEGER NOT NULL DEFAULT 1,
-        source_truncated INTEGER NOT NULL DEFAULT 0,
-        parse_status TEXT NOT NULL DEFAULT 'parsed',
-        received_at TEXT NOT NULL,
-        is_read INTEGER NOT NULL DEFAULT 0,
-        recipient_key TEXT GENERATED ALWAYS AS (
-          lower(coalesce(nullif(trim(original_recipient), ''), trim(recipient)))
-        ) VIRTUAL,
-        recipient_domain TEXT GENERATED ALWAYS AS (
-          CASE WHEN instr(recipient_key, '@') > 1 THEN nullif(substr(recipient_key, instr(recipient_key, '@') + 1), '') END
-        ) VIRTUAL
-      );
-      CREATE TABLE tags (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL COLLATE NOCASE UNIQUE
-      );
-      CREATE TABLE recipient_tags (
-        recipient_key TEXT NOT NULL,
-        tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-        PRIMARY KEY (recipient_key, tag_id)
-      ) WITHOUT ROWID;
-    `)
-  }
-  if (includeDomains) {
-    db.exec(`
-      CREATE TABLE managed_domains (
-        zone_id TEXT PRIMARY KEY,
-        domain TEXT NOT NULL,
-        zone_status TEXT NOT NULL,
-        issuable_enabled INTEGER NOT NULL DEFAULT 0,
-        last_synced_at TEXT DEFAULT '',
-        sync_error TEXT DEFAULT '',
-        note TEXT DEFAULT '',
-        created_at TEXT DEFAULT '',
-        updated_at TEXT DEFAULT ''
-      );
-    `)
-  }
-  if (includeMetrics) {
-    db.exec(`
-      CREATE TABLE mail_daily_metrics (
-        day TEXT PRIMARY KEY,
-        received_total INTEGER NOT NULL DEFAULT 0,
-        updated_at TEXT NOT NULL DEFAULT ''
-      );
-      CREATE TABLE mail_sender_daily_metrics (
-        day TEXT NOT NULL,
-        sender TEXT NOT NULL,
-        received_total INTEGER NOT NULL DEFAULT 0,
-        updated_at TEXT NOT NULL DEFAULT '',
-        PRIMARY KEY (day, sender)
-      );
-    `)
-  }
+  db.exec(schema)
+  if (!includeEmails) db.exec('DROP TABLE recipient_tags; DROP TABLE tags; DROP TABLE emails')
+  if (!includeDomains) db.exec('DROP TABLE managed_domains')
   return db
-}
-
-function wrapD1(db) {
-  return {
-    prepare(sql) {
-      const execute = (params) => {
-        const statement = db.prepare(sql)
-        return {
-          async first() { return statement.get(...params) ?? null },
-          async all() { return { results: statement.all(...params) } },
-          async run() {
-            return { meta: { changes: statement.run(...params).changes } }
-          },
-        }
-      }
-      return { bind: (...params) => execute(params), ...execute([]) }
-    },
-  }
 }
 
 function createEnv({ db, kvInit = {}, pushStub = null, assetsHtml = '<html></html>', overrides = {} } = {}) {
@@ -142,7 +58,7 @@ function makeRequest(path, { method = 'GET', token = '', headers = {}, body } = 
 
 function seedDomains(db) {
   const insert = db.prepare(
-    'INSERT INTO managed_domains (zone_id, domain, zone_status, issuable_enabled) VALUES (?, ?, ?, ?)'
+    'INSERT INTO managed_domains (zone_id, domain, zone_status, issuable_enabled,created_at,updated_at) VALUES (?, ?, ?, ?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)'
   )
   insert.run('z1', 'zeta.test', 'active', 1)
   insert.run('z2', 'alpha.test', 'active', 1)
@@ -439,7 +355,7 @@ test('POST /api/messages/next enforces role permissions, effects, Duck filters, 
 // --- 4. Inbound Email & InboxPush Ticket / Handshake / DO ---
 
 test('receiveMail stores parsed message, extracts code & Duck addresses, and notifies InboxPush without ctx', async () => {
-  const db = createSqliteDb({ includeMetrics: true })
+  const db = createSqliteDb()
   try {
     let notifyCalls = 0
     const pushStub = {
@@ -614,27 +530,10 @@ test('InboxPush DO notifies active sockets, prunes expired sockets, and sanitize
 // --- 5. Daily Deleted Metrics & Governance Regression ---
 
 test('daily deleted metrics record single delete, batch delete, next(delete), retention, and rule cleanup', async () => {
-  const db = createSqliteDb({ includeMetrics: true })
+  const db = createSqliteDb()
   try {
-    db.exec('ALTER TABLE mail_daily_metrics ADD COLUMN deleted_total INTEGER NOT NULL DEFAULT 0')
     db.exec(`
-      CREATE TABLE mail_governance_settings (
-        id INTEGER PRIMARY KEY,
-        retention_enabled INTEGER NOT NULL DEFAULT 1,
-        retention_days INTEGER NOT NULL DEFAULT 3,
-        retention_last_run_at TEXT DEFAULT '',
-        retention_last_deleted_count INTEGER DEFAULT 0,
-        retention_last_error TEXT DEFAULT '',
-        rules_last_run_at TEXT DEFAULT '',
-        rules_last_deleted_count INTEGER DEFAULT 0,
-        rules_last_rule_count INTEGER DEFAULT 0,
-        rules_last_error TEXT DEFAULT '',
-        scheduled_last_run_at TEXT DEFAULT '',
-        scheduled_last_error TEXT DEFAULT '',
-        created_at TEXT DEFAULT '',
-        updated_at TEXT DEFAULT ''
-      );
-      INSERT INTO mail_governance_settings (id, retention_enabled, retention_days) VALUES (1, 1, 3);
+      INSERT INTO mail_governance_settings (id, retention_enabled, retention_days, created_at, updated_at) VALUES (1, 1, 3, '', '');
     `)
     const todayIso = new Date().toISOString()
     const todayDay = todayIso.slice(0, 10)
@@ -667,15 +566,16 @@ test('daily deleted metrics record single delete, batch delete, next(delete), re
     const retentionRes = await executeRetentionCleanup(env, { triggeredAt: todayIso })
     assert.equal(retentionRes.deleted_count, 1)
     // 5) Rule cleanup (+1)
-    const ruleRes = await executeCleanupRule(env, { name: 'promo', subject_contains: 'promo-rule' }, {
+    db.exec("INSERT INTO mail_cleanup_rules(name,subject_contains,created_at,updated_at) VALUES('promo','promo-rule','','')")
+    const ruleRes = await executeCleanupRule(env, { id: 1, name: 'promo', subject_contains: 'promo-rule' }, {
       triggeredAt: todayIso,
-      persistRuleStatus: false,
     })
     assert.equal(ruleRes.deleted_count, 1)
 
     const summaryRes = await handleFetch(makeRequest('/api/analysis/summary', { token: KEYS.read }), env)
     assert.equal(summaryRes.status, 200)
     const { summary } = await summaryRes.json()
+    assert.equal(db.prepare('SELECT count(*) n FROM mail_deletion_events').get().n, 6)
     assert.equal(summary.todayDeleted, 6)
     assert.equal(summary.totalDeleted, 6)
 
@@ -687,11 +587,10 @@ test('daily deleted metrics record single delete, batch delete, next(delete), re
 })
 
 test('executeCleanupRule early-returns cleanly when rule has no matcher', async () => {
-  const db = createSqliteDb({ includeMetrics: true })
+  const db = createSqliteDb()
   try {
-    const result = await executeCleanupRule(createEnv({ db }), { id: 1, name: 'empty' }, {
-      persistRuleStatus: false,
-    })
+    db.exec("INSERT INTO mail_cleanup_rules(name,created_at,updated_at) VALUES('empty','','')")
+    const result = await executeCleanupRule(createEnv({ db }), { id: 1, name: 'empty' })
     assert.equal(result.skipped, true)
     assert.equal(result.deleted_count, 0)
     assert.equal(result.error, 'Rule has no matcher')
@@ -747,4 +646,124 @@ test('memory rate limit enforces capacity cap and still blocks repeated callers'
   assert.equal(await checkRateLimit(repeatReq, env, { ...policy, token: 'tok-repeat' }), true)
   assert.equal(await checkRateLimit(repeatReq, env, { ...policy, token: 'tok-repeat' }), true)
   assert.equal(await checkRateLimit(repeatReq, env, { ...policy, token: 'tok-repeat' }), false)
+})
+
+test('audit access, source totals, cursor, address privacy and rolling expiry', async () => {
+  const db = createSqliteDb()
+  try {
+    const env = createEnv({ db })
+    const request = (path, token = KEYS.admin, body) => handleFetch(makeRequest('/api/admin/governance/' + path, {
+      token, method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
+    }), env)
+    for (const token of [KEYS.read, KEYS.consume]) {
+      for (const path of ['deletions', 'runs', 'deletion-summary']) {
+        assert.equal((await request(path, token, path === 'deletions' ? {} : undefined)).status, 403)
+      }
+    }
+    for (const id of [1,2]) seedEmail(db, { recipient: id + '@example.com', subject: 'private code 123456' })
+    const response = await handleFetch(makeRequest('/api/admin/messages/delete', {
+      method: 'POST', token: KEYS.consume, body: JSON.stringify({ ids: [1,2,3] }),
+    }), env)
+    assert.equal((await response.json()).deleted_count, 2)
+    const first = await (await request('deletions', KEYS.admin, { limit:1 })).json()
+    assert.equal(first.items[0].actor_role, 'consume')
+    assert.ok(!JSON.stringify(first).includes('123456'))
+    const second = await (await request('deletions', KEYS.admin, { cursor:first.cursor })).json()
+    assert.equal(second.items.length, 1)
+    assert.notEqual(first.items[0].id, second.items[0].id)
+    const totals = await (await request('deletion-summary')).json()
+    assert.equal(totals.sources.batch, 2)
+    assert.equal(totals.missing, 0)
+    db.exec("UPDATE mail_deletion_events SET deleted_at='2000-01-01' WHERE message_id=1")
+    assert.equal((await (await request('deletions', KEYS.admin, {})).json()).items.length, 1)
+    const { pruneAudit } = await import('../worker/governance/audit.js')
+    await pruneAudit(env)
+    assert.equal(db.prepare('SELECT count(*) n FROM mail_deletion_events').get().n, 1)
+    assert.equal(db.prepare('SELECT sum(deleted_total) n FROM mail_daily_metrics').get().n, 2)
+  } finally { db.close() }
+})
+
+test('cleanup validates confirmed configuration, preserves priority and reports committed rows after summary failure', async () => {
+  const db = createSqliteDb()
+  try {
+    const env = createEnv({ db })
+    const run = (path, expected) => handleFetch(makeRequest('/api/admin/cleanup-rules/' + path, {
+      method: 'POST', token: KEYS.admin, body: JSON.stringify({ expected }),
+    }), env)
+    db.exec(`INSERT INTO mail_cleanup_rules(name,subject_contains,created_at,updated_at)
+      VALUES('one','match','','1'),('two','match','','2')`)
+    const expected = db.prepare('SELECT * FROM mail_cleanup_rules ORDER BY id').all()
+    seedEmail(db, { subject: 'match' })
+    assert.equal((await run('run', expected)).status, 200)
+    db.exec("UPDATE mail_cleanup_rules SET subject_contains='changed' WHERE id=1")
+    seedEmail(db, { subject: 'changed' })
+    assert.equal((await run('1/run', [expected[0]])).status, 409)
+    assert.equal((await run('run', expected)).status, 409)
+    assert.equal(db.prepare('SELECT count(*) n FROM emails').get().n, 1)
+    db.exec(`UPDATE mail_cleanup_rules SET subject_contains='match' WHERE id=1;
+      CREATE TRIGGER fault BEFORE UPDATE OF last_deleted_count ON mail_cleanup_rules
+      WHEN OLD.id=1 BEGIN SELECT RAISE(ABORT,'summary failed'); END;`)
+    seedEmail(db, { subject: 'match' })
+    const response = await run('run', expected)
+    assert.equal(response.status, 500)
+    const { result } = await response.json()
+    assert.equal(result.status, 'unknown')
+    assert.equal(result.deleted_count, 1)
+    assert.deepEqual(db.prepare('SELECT rule_id FROM mail_deletion_events').all().map(row => row.rule_id), [1,1])
+    assert.equal(db.prepare('SELECT total_deleted_count n FROM mail_cleanup_rules WHERE id=1').get().n, 2)
+  } finally { db.close() }
+})
+
+test('audit snapshot excludes later deletions and rejects invalid pagination', async () => {
+  const db = createSqliteDb()
+  try {
+    const env = createEnv({ db })
+    const fetch = (path, body) => handleFetch(makeRequest('/api/admin/governance/' + path, {
+      method: body ? 'POST' : 'GET', token: KEYS.admin, body: JSON.stringify(body),
+    }), env)
+    const summary = await (await fetch('deletion-summary')).json()
+    seedEmail(db)
+    await handleFetch(makeRequest('/api/admin/messages/1', { method: 'DELETE', token: KEYS.admin }), env)
+    assert.equal((await (await fetch('deletions', { max_id: summary.max_id })).json()).items.length, 0)
+    assert.equal((await (await fetch('deletions', {})).json()).items.length, 1)
+    for (const body of [{ limit: 0 }, { cursor: 'bad' }, { from:'2026-02-30' }, { rule_id:-1 }]) {
+      assert.equal((await fetch('deletions', body)).status, 400)
+    }
+    db.exec("UPDATE mail_audit_start SET started_at='2001-01-01'; UPDATE mail_daily_metrics SET deleted_total=9")
+    const data = await (await fetch('deletion-summary')).json()
+    assert.equal(data.missing, 0)
+    assert.equal(data.discrepancies[0].difference, 8)
+  } finally { db.close() }
+})
+
+test('two simultaneous consumers cannot delete the same message twice', async () => {
+  const db = createSqliteDb()
+  try {
+    const env = createEnv({ db })
+    seedEmail(db, { recipient: 'same@example.org' })
+    const consume = async () => {
+      const response = await handleFetch(makeRequest('/api/messages/next', {
+        method: 'POST', token: KEYS.consume,
+        body: JSON.stringify({ address: 'same@example.org', effect: 'delete' }),
+      }), env)
+      assert.equal(response.status, 200)
+      return (await response.json()).message
+    }
+    const messages = await Promise.all([consume(), consume()])
+    assert.equal(messages.filter(Boolean).length, 1)
+    assert.equal(db.prepare('SELECT count(*) n FROM mail_deletion_events').get().n, 1)
+  } finally { db.close() }
+})
+
+test('failed inbound metrics roll back the message and propagate failure', async () => {
+  const db = createSqliteDb()
+  try {
+    db.exec("CREATE TRIGGER fault BEFORE INSERT ON mail_sender_daily_metrics BEGIN SELECT RAISE(ABORT,'metrics failed'); END")
+    await assert.rejects(receiveMail({
+      to: 'inbox@example.com', from: 'sender@example.org', headers: new Headers(),
+      raw: new Response('Subject: test\r\n\r\nHello').body,
+    }, createEnv({ db })), /metrics failed/)
+    assert.equal(db.prepare('SELECT count(*) n FROM emails').get().n, 0)
+    assert.equal(db.prepare('SELECT count(*) n FROM mail_daily_metrics').get().n, 0)
+  } finally { db.close() }
 })

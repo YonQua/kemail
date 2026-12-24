@@ -1,6 +1,6 @@
 import { notifyInbox } from '../messages/inbox-push.js'
 import { resolveOriginalMailAddresses } from './forwarding.js'
-import { recordMailReceived } from '../analysis/service.js'
+import { prepareReceivedMetrics, notifyMetricsChanged } from '../analysis/service.js'
 import {
   MAX_PARSE_EMAIL_BYTES,
   MAX_RAW_EMAIL_BYTES,
@@ -9,7 +9,7 @@ import {
   RAW_EMAIL_SOURCE_SKIPPED_NOTICE,
   RAW_EMAIL_TOO_LARGE_NOTICE,
 } from '../shared/constants.js'
-import { insertMessage } from '../messages/store.js'
+import { prepareMessage } from '../messages/store.js'
 import {
   buildStoredMessageForPartialParse,
   normalizeIncomingEmail,
@@ -81,20 +81,20 @@ export async function receiveMail(message, env, ctx) {
       }
     }
 
-    await insertMessage(env, {
+    const insert = prepareMessage(env, {
       ...storedMessage,
       ...resolveOriginalMailAddresses(message.headers, storedMessage.sender),
     })
+    const metrics = prepareReceivedMetrics(env, { receivedAt, sender: storedMessage.sender })
+    await env.DB.batch([insert, ...metrics])
+    notifyMetricsChanged()
     if (env.INBOX_PUSH) {
       const notification = notifyInbox(env).catch(error => logError('Inbox push failed', error))
       if (ctx?.waitUntil) ctx.waitUntil(notification)
       else await notification
     }
-    await recordMailReceived(env, {
-      receivedAt,
-      sender: storedMessage.sender,
-    })
   } catch (err) {
     logError('Email worker error', err)
+    throw err
   }
 }

@@ -1,3 +1,4 @@
+import { deleteSelected } from './deletion.js'
 import { buildMessageCountQuery, buildMessageListQuery, buildMessageFilterConditions, hasMessageAddressFilter, MESSAGE_TABLE, RECIPIENT_TAG_IDS } from './query.js'
 
 export { MESSAGE_TABLE }
@@ -16,7 +17,7 @@ export function isMessagesTableMissing(error) {
   return String(error?.message || '').includes(`no such table: ${MESSAGE_TABLE}`)
 }
 
-export async function insertMessage(env, message) {
+export function prepareMessage(env, message) {
   return env.DB.prepare(
     `INSERT INTO ${MESSAGE_TABLE} (
       recipient,
@@ -55,10 +56,9 @@ export async function insertMessage(env, message) {
       message.parse_status,
       message.received_at
     )
-    .run()
 }
 
-export async function consumeLatestMessageRow(env, { filters, effect, includeSource }) {
+export async function consumeLatestMessageRow(env, { filters, effect, includeSource, role }) {
   if (!filters || !hasMessageAddressFilter(filters)) return null
   const { conditions, params } = buildMessageFilterConditions(filters)
 
@@ -95,15 +95,8 @@ export async function consumeLatestMessageRow(env, { filters, effect, includeSou
   }
 
   if (effect === 'delete') {
-    return env.DB.prepare(
-      `DELETE FROM ${MESSAGE_TABLE}
-       WHERE id = (
-         SELECT id FROM ${MESSAGE_TABLE} ${selection}
-       )
-       RETURNING ${fields}`
-    )
-      .bind(...params)
-      .first()
+    const [row] = await deleteSelected(env, { selection, params, fields, source: 'consume', role })
+    return row ?? null
   }
 
   return null
@@ -114,38 +107,6 @@ export async function selectMessageRowById(env, id, { includeSource = true } = {
   return env.DB.prepare(`SELECT ${fields} FROM ${MESSAGE_TABLE} WHERE id = ?`)
     .bind(id)
     .first()
-}
-
-export async function deleteMessagesByIdsReturning(env, ids) {
-  if (!Array.isArray(ids) || ids.length === 0) return []
-
-  const out = await env.DB.prepare(
-    `DELETE FROM ${MESSAGE_TABLE} WHERE id IN (SELECT value FROM json_each(?)) RETURNING id`
-  )
-    .bind(JSON.stringify(ids))
-    .all()
-
-  return Array.isArray(out?.results) ? out.results.map((row) => Number(row.id)) : []
-}
-
-export function deleteMessagesBefore(env, cutoffIso) {
-  return env.DB.prepare(`DELETE FROM ${MESSAGE_TABLE} WHERE received_at < ?`)
-    .bind(cutoffIso)
-    .run()
-}
-
-export async function deleteMessageById(env, id) {
-  return env.DB.prepare(`DELETE FROM ${MESSAGE_TABLE} WHERE id = ?`).bind(id).run()
-}
-
-export async function deleteMessagesByIds(env, ids) {
-  if (!Array.isArray(ids) || ids.length === 0) {
-    return { meta: { changes: 0 } }
-  }
-
-  return env.DB.prepare(`DELETE FROM ${MESSAGE_TABLE} WHERE id IN (SELECT value FROM json_each(?))`)
-    .bind(JSON.stringify(ids))
-    .run()
 }
 
 export async function updateMessageReadState(env, ids, value) {

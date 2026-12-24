@@ -80,6 +80,7 @@ export function App() {
   const [authPhase, setAuthPhase] = useState<'restoring' | 'submitting' | 'idle'>('restoring')
   const [authError, setAuthError] = useState('')
 
+  const [auditFilters, setAuditFilters] = useState<Record<string,string>>()
   const [activeTab, setActiveTab] = useState<TabId>(getInitialTab)
   const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme)
   const [notices, setNotices] = useState<Notice[]>([])
@@ -264,6 +265,7 @@ export function App() {
       onSelectTab={(tab) => {
         if (!canAccess(tab, permissions)) return
         hideComposer()
+        setAuditFilters(undefined)
         setActiveTab(tab)
       }}
       onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
@@ -303,6 +305,7 @@ export function App() {
           )}
           {activeTab === 'dashboard' && (
             <DashboardPage
+              openAudit={filters => { setAuditFilters(filters); setActiveTab('governance') }}
               cache={session.cache.dashboard}
               token={token}
               canAdmin={canAdmin}
@@ -323,7 +326,7 @@ export function App() {
           )}
 
           {activeTab === 'governance' && canAdmin && (
-            <GovernancePage
+            <GovernancePage initialFilters={auditFilters}
               cache={session.cache.governance}
               token={token}
               onInboxChanged={() => {

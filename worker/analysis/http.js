@@ -24,14 +24,15 @@ function isMissingMetricsTableError(error) {
   return message.includes('mail_daily_metrics') || message.includes('mail_sender_daily_metrics')
 }
 
-async function respondWithAnalysisCache(cacheKey, producer) {
+async function respondWithAnalysisCache(url, cacheKey, producer) {
+  if (url.searchParams.get('fresh') === '1') return jsonResponse(await producer(), 200, { 'Cache-Control': 'no-store' })
   const payload = await readThroughAnalysisCache(cacheKey, producer)
   return jsonResponse(payload, 200, analysisCacheHeaders())
 }
 
-export async function handleAnalysisSummaryRequest({ env }) {
+export async function handleAnalysisSummaryRequest({ env, url }) {
   try {
-    return await respondWithAnalysisCache('summary', async () => {
+    return await respondWithAnalysisCache(url, 'summary', async () => {
       const currentSummary = await readCurrentMailboxSummary(env)
       let effectiveRetentionDays = -1
       try {
@@ -89,7 +90,7 @@ export async function handleAnalysisTrendRequest({ url, env }) {
   const days = parseAnalysisDays(url, 14)
 
   try {
-    return await respondWithAnalysisCache(`trend:${days}`, async () => {
+    return await respondWithAnalysisCache(url, `trend:${days}`, async () => {
       const range = buildUtcDayRange(days)
       const series = await readHistoricalTrend(env, {
         startDay: range.startDay,
@@ -129,7 +130,7 @@ export async function handleAnalysisSendersRequest({ url, env }) {
   const days = parseAnalysisDays(url, 14)
 
   try {
-    return await respondWithAnalysisCache(`senders:${days}:${limit}`, async () => {
+    return await respondWithAnalysisCache(url, `senders:${days}:${limit}`, async () => {
       const range = buildUtcDayRange(days)
       const senders = await readHistoricalTopSenders(env, {
         startDay: range.startDay,

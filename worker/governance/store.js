@@ -193,26 +193,6 @@ export async function updateGovernanceSettings(env, input = {}) {
   return readGovernanceSettings(env)
 }
 
-export async function updateGovernanceRetentionStatus(env, payload = {}) {
-  await ensureGovernanceSettingsRow(env)
-  const updatedAt = payload?.updated_at || new Date().toISOString()
-  await runOrThrowMissingTable(
-    env.DB.prepare(
-      `UPDATE mail_governance_settings
-       SET retention_last_run_at = ?,
-           retention_last_deleted_count = ?,
-           retention_last_error = ?,
-           updated_at = ?
-       WHERE id = 1`
-    ).bind(
-      payload?.retention_last_run_at || '',
-      normalizeInt(payload?.retention_last_deleted_count, 0),
-      normalizeText(payload?.retention_last_error),
-      updatedAt
-    )
-  )
-}
-
 export async function updateGovernanceRulesStatus(env, payload = {}) {
   await ensureGovernanceSettingsRow(env)
   const updatedAt = payload?.updated_at || new Date().toISOString()
@@ -222,9 +202,8 @@ export async function updateGovernanceRulesStatus(env, payload = {}) {
        SET rules_last_run_at = ?,
            rules_last_deleted_count = ?,
            rules_last_rule_count = ?,
-           rules_last_error = ?,
-           updated_at = ?
-       WHERE id = 1`
+           rules_last_error = ?
+       WHERE id = 1 AND rules_last_run_at <= ?`
     ).bind(
       payload?.rules_last_run_at || '',
       normalizeInt(payload?.rules_last_deleted_count, 0),
@@ -242,9 +221,8 @@ export async function updateGovernanceScheduledStatus(env, payload = {}) {
     env.DB.prepare(
       `UPDATE mail_governance_settings
        SET scheduled_last_run_at = ?,
-           scheduled_last_error = ?,
-           updated_at = ?
-       WHERE id = 1`
+           scheduled_last_error = ?
+       WHERE id = 1 AND scheduled_last_run_at <= ?`
     ).bind(
       payload?.scheduled_last_run_at || '',
       normalizeText(payload?.scheduled_last_error),
@@ -258,7 +236,7 @@ export async function listCleanupRules(env) {
     env.DB.prepare(
       `SELECT ${CLEANUP_RULE_FIELDS}
        FROM mail_cleanup_rules
-       ORDER BY enabled DESC, updated_at DESC, id DESC`
+       ORDER BY enabled DESC, id ASC`
     )
   )
 
@@ -353,26 +331,29 @@ export async function deleteCleanupRule(env, id) {
   )
 }
 
-export async function updateCleanupRuleRunStatus(env, id, payload = {}) {
-  const updatedAt = payload?.updated_at || new Date().toISOString()
-  await runOrThrowMissingTable(
-    env.DB.prepare(
-      `UPDATE mail_cleanup_rules
-       SET last_run_at = ?,
-           last_match_count = ?,
-           last_deleted_count = ?,
-           total_deleted_count = total_deleted_count + ?,
-           last_error = ?,
-           updated_at = ?
-       WHERE id = ?`
-    ).bind(
-      payload?.last_run_at || '',
-      normalizeInt(payload?.last_match_count, 0),
-      normalizeInt(payload?.last_deleted_count, 0),
-      normalizeInt(payload?.total_deleted_increment, 0),
-      normalizeText(payload?.last_error),
-      updatedAt,
-      id
-    )
-  )
+// The batch counter survives a failed finalization. Never infer zero from an exception.
+export async function finishRun({ DB }, run, matched, status, error) {
+  const finish = DB.prepare(`UPDATE mail_cleanup_runs SET finished_at=?, match_count=?, error=?,
+    status=CASE WHEN ?='failed' AND deleted_count>0 THEN 'partial' ELSE ? END
+    WHERE id=? RETURNING status, deleted_count`)
+    .bind(new Date().toISOString(), matched, error, status, status, run.id)
+  const summary = run.ruleId
+    ? DB.prepare(`UPDATE mail_cleanup_rules SET
+        (last_run_at,last_match_count,last_deleted_count,last_error) =
+        (SELECT started_at, coalesce(match_count,0), deleted_count,error FROM mail_cleanup_runs WHERE id=?)
+        WHERE id=? AND last_run_at<=?`).bind(run.id, run.ruleId, run.started)
+    : DB.prepare(`UPDATE mail_governance_settings SET
+        (retention_last_run_at,retention_last_deleted_count,retention_last_error) =
+        (SELECT started_at,deleted_count,error FROM mail_cleanup_runs WHERE id=?)
+        WHERE id=1 AND retention_last_run_at<=?`).bind(run.id, run.started)
+  try {
+    const [result] = await DB.batch([finish, summary])
+    return { ...result.results[0], error }
+  } catch {
+    const row = await DB.prepare(`UPDATE mail_cleanup_runs SET status='interrupted',
+      error='最近结果更新失败', finished_at=? WHERE id=? AND status='running' RETURNING deleted_count`)
+      .bind(new Date().toISOString(), run.id).first().catch(() => null)
+      ?? await DB.prepare('SELECT deleted_count FROM mail_cleanup_runs WHERE id=?').bind(run.id).first().catch(() => null)
+    return { status: 'unknown', deleted_count: row?.deleted_count ?? null, error: '执行状态未确认，请核对删除明细' }
+  }
 }

@@ -1,3 +1,4 @@
+import { DeletionSummary, snapshot, useDeletionSummary } from '../governance/DeletionSummary'
 import type { PageCache } from '../../pageCache'
 import { usePageRead } from '../../hooks/usePageRead'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -15,6 +16,7 @@ function formatNum(value = 0): string {
 }
 
 interface DashboardPageProps {
+  openAudit: (filters: Record<string,string>) => void
   cache: PageCache['dashboard']
   token: string
   canAdmin: boolean
@@ -24,7 +26,7 @@ interface DashboardPageProps {
 }
 
 export function DashboardPage({
-  cache,
+  cache, openAudit,
   token,
   canAdmin,
   theme,
@@ -36,18 +38,19 @@ export function DashboardPage({
   const [stats, setStats] = useState(cache.stats[days])
   const { summary, trend = [], senders = [], governance } = stats ?? {}
   const [loading, setLoading] = useState(true)
+  const audit = useDeletionSummary(canAdmin ? token : '', days, loading)
   const [migrationRequired, setMigrationRequired] = useState(false)
 
   const { trendCanvasRef, sendersCanvasRef } = useDashboardCharts({ trend, senders, theme })
 
-  const loadStats = useCallback(async () => {
+  const loadStats = useCallback(async (fresh = false) => {
     const signal = beginRead()
     setLoading(true)
     try {
       const [summaryRes, trendRes, sendersRes, govRes] = await Promise.all([
-        getAnalysisSummary(token, signal),
-        getAnalysisTrend(token, days, signal),
-        getAnalysisSenders(token, days, 6, signal),
+        getAnalysisSummary(token, signal, fresh),
+        getAnalysisTrend(token, days, signal, fresh),
+        getAnalysisSenders(token, days, 6, signal, fresh),
         canAdmin ? getGovernanceStatus(token, signal).catch(() => null) : null,
       ])
       if (signal.aborted) return
@@ -58,6 +61,7 @@ export function DashboardPage({
         senders: sendersRes.senders,
         governance: govRes?.status ?? null,
       }
+      cache.version = dirtyVersion
       cache.stats[days] = next
       setStats(next)
       setMigrationRequired(false)
@@ -80,11 +84,11 @@ export function DashboardPage({
     } finally {
       if (!signal.aborted) setLoading(false)
     }
-  }, [beginRead, cache, canAdmin, days, onNotify, token])
+  }, [beginRead, cache, canAdmin, days, dirtyVersion, onNotify, token])
 
   useEffect(() => {
-    void loadStats()
-  }, [dirtyVersion, loadStats])
+    void loadStats(dirtyVersion !== (cache.version ?? 0))
+  }, [cache, dirtyVersion, loadStats])
 
   const trendStats = useMemo(() => {
     const receivedSum = trend.reduce((acc, item) => acc + Number(item.total || 0), 0)
@@ -99,10 +103,6 @@ export function DashboardPage({
     [senders]
   )
 
-  const totalCleaned = Math.max(
-    0,
-    Number(summary?.totalReceived || 0) - Number(summary?.currentTotal || 0)
-  )
   const showKpiSkeleton = loading && !summary
 
   return (
@@ -115,7 +115,7 @@ export function DashboardPage({
               {migrationRequired
                 ? '数据看板统计表尚未初始化，请对照 schema.sql 核对 D1 表结构'
                 : summary?.end
-                  ? `统计时间：${formatDateFull(summary.end)} · 按 ${summary.dayBucketTimezone || 'UTC'} 日聚合${summary.historyStartDay ? `（自 ${summary.historyStartDay} 起）` : ''}`
+                  ? `统计时间：${formatDateFull(summary.end)} · 按 ${summary.dayBucketTimezone || 'UTC'} 日聚合 · 北京时间 08:00 起算${summary.historyStartDay ? `（自 ${summary.historyStartDay} 起）` : ''}`
                   : '收件、清理与来源趋势概览'}
             </p>
           </div>
@@ -140,7 +140,7 @@ export function DashboardPage({
                 </button>
               ))}
             </div>
-            <button type="button" className="btn" onClick={() => void loadStats()} disabled={loading}>
+            <button type="button" className="btn" onClick={() => void loadStats(true)} disabled={loading}>
               <RefreshCw size={14} className={loading ? 'ui-spin' : undefined} />
               <span>{loading ? '刷新中…' : '刷新统计'}</span>
             </button>
@@ -163,9 +163,9 @@ export function DashboardPage({
             </div>
           </div>
           <div className="kpi-card">
-            <div className="kpi-label">今日删除</div>
+            <div className="kpi-label">今日删除 {canAdmin && <button className="btn btn-sm btn-ghost" disabled={!audit} onClick={() => audit && openAudit(snapshot(audit, audit.today))}>查看明细</button>}</div>
             <div className="kpi-value tabular" style={{ color: 'var(--danger)' }}>
-              {showKpiSkeleton ? <Skeleton height={28} width="45%" /> : formatNum(summary?.todayDeleted)}
+              {showKpiSkeleton ? <Skeleton height={28} width="45%" /> : formatNum(audit?.todayTotal ?? summary?.todayDeleted)}
             </div>
           </div>
           <div className="kpi-card">
@@ -175,7 +175,7 @@ export function DashboardPage({
             </div>
           </div>
           <div className="kpi-card">
-            <div className="kpi-label">当前活表 / 未读</div>
+            <div className="kpi-label">当前存量 / 未读</div>
             <div className="kpi-value tabular">
               {showKpiSkeleton ? (
                 <Skeleton height={28} width="70%" />
@@ -190,13 +190,14 @@ export function DashboardPage({
             </div>
           </div>
           <div className="kpi-card">
-            <div className="kpi-label">累计已清理</div>
+            <div className="kpi-label">累计删除（已记录）</div>
             <div className="kpi-value tabular">
-              {showKpiSkeleton ? <Skeleton height={28} width="55%" /> : formatNum(totalCleaned)}
+              {showKpiSkeleton ? <Skeleton height={28} width="55%" /> : formatNum(summary?.totalDeleted)}
             </div>
           </div>
         </div>}
 
+        {canAdmin && stats && <DeletionSummary summary={audit} days={days} open={openAudit}/> }
         {!stats ? loading && <PageSkeleton /> : <div className="charts-grid">
           <div className="card">
             <div className="chart-card-head">
@@ -264,7 +265,7 @@ export function DashboardPage({
           <div className="card">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
               <ShieldCheck size={16} style={{ color: 'var(--accent-text)' }} />
-              <h3 className="card-title" style={{ margin: 0 }}>最近自动清理摘要</h3>
+              <h3 className="card-title" style={{ margin: 0 }}>最近清理摘要</h3>
             </div>
             <div className="governance-mini-grid">
               <div className="governance-mini-item">

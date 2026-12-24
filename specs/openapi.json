@@ -924,6 +924,42 @@
     }
   },
   "paths": {
+    "/api/admin/governance/deletions": {
+      "post": {
+        "summary": "查询删除明细",
+        "description": "仅管理员。最近 30 天。支持 from、to、source、actor_role、rule_id、cursor、limit（1–100）。JSON 支持 q、message_id、run_id。 查询区间为 UTC 左闭右开，max_id 固定统计快照，后续分页沿用。",
+        "responses": {"200": {"description": "查询成功", "content": {"application/json": {"schema": {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "object"}}, "cursor": {"type": ["string", "null"]}}}}}}, "400": {"description": "查询参数错误"}, "403": {"description": "仅限管理员"}},
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "source": {"type": "string"}, "actor_role": {"type": "string"}, "rule_id": {"type": "integer"}, "cursor": {"type": "string"}, "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}, "message_id": {"type": "integer"}, "run_id": {"type": "string"}, "q": {"type": "string"}, "max_id": {"type": "integer"}}}}}},
+        "tags": ["admin-governance"],
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "operationId": "queryDeletions"
+      }
+    },
+    "/api/admin/governance/runs": {
+      "get": {
+        "summary": "查询清理执行记录",
+        "description": "仅管理员。最近 30 天。支持 from、to、source、actor_role、rule_id、cursor、limit（1–100）。支持 status、group_id。",
+        "responses": {"200": {"description": "查询成功", "content": {"application/json": {"schema": {"type": "object", "properties": {"items": {"type": "array", "items": {"type": "object"}}, "cursor": {"type": ["string", "null"]}}}}}}, "400": {"description": "查询参数错误"}, "403": {"description": "仅限管理员"}},
+        "tags": ["admin-governance"],
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "operationId": "queryRuns",
+        "parameters": [{"name": "from", "in": "query", "schema": {"type": "string"}}, {"name": "to", "in": "query", "schema": {"type": "string"}}, {"name": "source", "in": "query", "schema": {"type": "string"}}, {"name": "actor_role", "in": "query", "schema": {"type": "string"}}, {"name": "rule_id", "in": "query", "schema": {"type": "integer"}}, {"name": "cursor", "in": "query", "schema": {"type": "string"}}, {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}}, {"name": "group_id", "in": "query", "schema": {"type": "string"}}, {"name": "status", "in": "query", "schema": {"type": "string"}}]
+      }
+    },
+    "/api/admin/governance/deletion-summary": {
+      "get": {
+        "summary": "查询删除来源统计",
+        "description": "仅管理员。days 可选 1、7、14、30，按 UTC 聚合。",
+        "responses": {"200": {"description": "查询成功", "content": {"application/json": {"schema": {"type": "object", "properties": {"day": {"type": "string"}, "today": {"type": "string"}, "end": {"type": "string"}, "started": {"type": "string"}, "max_id": {"type": "integer"}, "total": {"type": "integer"}, "todayTotal": {"type": "integer"}, "sources": {"type": "object"}, "rules": {"type": "object"}, "missing": {"type": "integer"}, "discrepancies": {"type": "array", "items": {"type": "object"}}}}}}}, "400": {"description": "查询参数错误"}, "403": {"description": "仅限管理员"}},
+        "tags": ["admin-governance"],
+        "x-permission": "admin",
+        "x-scope": "admin",
+        "operationId": "queryDeletionSummary",
+        "parameters": [{"name": "days", "in": "query", "schema": {"type": "integer", "enum": [1, 7, 14, 30]}}]
+      }
+    },
     "/api/admin/duck/get-alias-status": {
       "post": {
         "tags": [
@@ -2545,11 +2581,12 @@
           "admin-analytics"
         ],
         "summary": "读取数据看板汇总统计",
-        "description": "返回“当前状态 + 历史统计”的汇总。`currentTotal` 表示当前保留邮件；`totalReceived`、`todayReceived`、`last7DaysReceived` 表示历史聚合结果。结果会带 20 秒短缓存。",
+        "description": "返回“当前状态 + 历史统计”的汇总。`currentTotal` 表示当前保留邮件；`totalReceived`、`todayReceived`、`last7DaysReceived` 表示历史聚合结果。totalDeleted 和 todayDeleted 为累计及 UTC 当日已记录删除量。默认缓存 20 秒，fresh=1 可跳过缓存。",
         "operationId": "getAnalysisSummary",
         "x-permission": "read",
         "x-scope": "admin",
         "x-order": 10,
+        "parameters": [{"name": "fresh", "in": "query", "schema": {"type": "integer", "enum": [1]}}],
         "responses": {
           "200": {
             "description": "成功返回汇总统计",
@@ -2601,6 +2638,7 @@
         "x-scope": "admin",
         "x-order": 20,
         "parameters": [
+          {"name": "fresh", "in": "query", "schema": {"type": "integer", "enum": [1]}},
           {
             "name": "days",
             "in": "query",
@@ -2667,6 +2705,7 @@
         "x-scope": "admin",
         "x-order": 30,
         "parameters": [
+          {"name": "fresh", "in": "query", "schema": {"type": "integer", "enum": [1]}},
           {
             "name": "limit",
             "in": "query",
@@ -2906,12 +2945,15 @@
           "admin-governance"
         ],
         "summary": "立即执行一次旧邮件保留清理",
-        "description": "使用当前治理设置中的 `retention_enabled` 与 `retention_days` 立即执行一次旧邮件保留清理，便于在管理页手工验证。",
+        "description": "使用当前治理设置中的 `retention_enabled` 与 `retention_days` 立即执行一次旧邮件保留清理，便于在管理页手工验证。 检查 result.status 区分 success、partial、skipped，部分成功时核对已提交数量和错误。",
         "operationId": "runGovernanceRetentionCleanup",
         "x-permission": "admin",
         "x-scope": "admin",
         "x-order": 40,
+        "requestBody": {"description": "可选。expected 按 ID 升序提供确认时的配置。省略时执行当前配置。", "content": {"application/json": {"schema": {"type": "object", "properties": {"expected": {"type": "array", "items": {"type": "object", "required": ["retention_enabled", "retention_days"]}}}}}}},
         "responses": {
+          "409": {"description": "配置已变化，刷新后重新确认"},
+          "500": {"description": "执行失败或结果未知，请核对已提交数量，勿自动重试"},
           "200": {
             "description": "执行成功",
             "content": {
@@ -3104,12 +3146,15 @@
           "admin-governance"
         ],
         "summary": "立即执行全部启用规则",
-        "description": "顺序执行全部启用的广告邮件清理规则，并返回本次执行的删除汇总与逐条结果。",
+        "description": "顺序执行全部启用的广告邮件清理规则，并返回本次执行的删除汇总与逐条结果。 检查 result.status 区分 success、partial、skipped，部分成功时核对已提交数量和错误。",
         "operationId": "runCleanupRules",
         "x-permission": "admin",
         "x-scope": "admin",
         "x-order": 80,
+        "requestBody": {"description": "可选。expected 按 ID 升序提供确认时的配置。省略时执行当前配置。", "content": {"application/json": {"schema": {"type": "object", "properties": {"expected": {"type": "array", "items": {"type": "object", "required": ["id", "name", "enabled", "recipient", "sender_contains", "subject_contains"]}}}}}}},
         "responses": {
+          "409": {"description": "配置已变化，刷新后重新确认"},
+          "500": {"description": "执行失败或结果未知，请核对已提交数量，勿自动重试"},
           "200": {
             "description": "执行成功",
             "content": {
@@ -3273,7 +3318,7 @@
           "admin-governance"
         ],
         "summary": "立即执行单条广告邮件清理规则",
-        "description": "按 id 立即执行单条广告邮件清理规则，并返回该条规则本次命中与删除结果。",
+        "description": "按 id 立即执行单条广告邮件清理规则，并返回该条规则本次命中与删除结果。 检查 result.status 区分 success、partial、skipped，部分成功时核对已提交数量和错误。",
         "operationId": "runCleanupRule",
         "x-permission": "admin",
         "x-scope": "admin",
@@ -3290,7 +3335,10 @@
             "example": 3
           }
         ],
+        "requestBody": {"description": "可选。expected 按 ID 升序提供确认时的配置。省略时执行当前配置。", "content": {"application/json": {"schema": {"type": "object", "properties": {"expected": {"type": "array", "items": {"type": "object", "required": ["id", "name", "enabled", "recipient", "sender_contains", "subject_contains"]}}}}}}},
         "responses": {
+          "409": {"description": "配置已变化，刷新后重新确认"},
+          "500": {"description": "执行失败或结果未知，请核对已提交数量，勿自动重试"},
           "200": {
             "description": "执行成功",
             "content": {

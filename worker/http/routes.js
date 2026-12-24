@@ -1,3 +1,4 @@
+import { listRuns, listDeletions, deletionSummary } from '../governance/audit.js'
 import { outbound } from '../sending/outbound.js'
 import { resendAccounts } from '../sending/http.js'
 import { DUCK_ADMIN_ROUTES, duckAdminHandler } from '../duck/http.js'
@@ -17,6 +18,24 @@ function defineRoute(definition) {
 }
 
 const API_ROUTE_DEFINITIONS = Object.freeze([
+  defineRoute({
+    path: '/api/admin/governance/deletion-summary',
+    operations: {
+      GET: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ, run: deletionSummary },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/governance/runs',
+    operations: {
+      GET: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ, run: listRuns },
+    },
+  }),
+  defineRoute({
+    path: '/api/admin/governance/deletions',
+    operations: {
+      POST: { auth: API_AUTH_LEVEL.ADMIN, rateLimit: API_RATE_LIMIT_CLASS.ADMIN_READ, run: listDeletions },
+    },
+  }),
   defineRoute({
     path: '/api/admin/outbound',
     operations: {
